@@ -1,497 +1,445 @@
-# 🛍️ QualiBytesShop - Modern E-commerce Platform
+# 🛍️ QualiBytesShop — End-to-End DevOps Project
 
-[![Next.js](https://img.shields.io/badge/Next.js-14.1.0-black?style=flat-square&logo=next.js)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0.0-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
-[![MongoDB](https://img.shields.io/badge/MongoDB-8.1.1-green?style=flat-square&logo=mongodb)](https://www.mongodb.com/)
-[![Redux](https://img.shields.io/badge/Redux-2.2.1-purple?style=flat-square&logo=redux)](https://redux.js.org/)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+QualiBytesShop is a full-stack e-commerce app (Next.js 14, TypeScript, MongoDB). In this project you take it from source code to a live HTTPS website on AWS, using the tools you learned in the course:
 
-QualiBytesShop is a modern, full-stack e-commerce platform built with Next.js 14, TypeScript, and MongoDB. It features a beautiful UI with Tailwind CSS, secure authentication, real-time cart updates, and a seamless shopping experience.
+| Topic | Tool | Where in this repository |
+|---|---|---|
+| Containers | Docker, multi-stage builds | `Dockerfile`, `scripts/Dockerfile.migration` |
+| Local environment | Docker Compose | `docker-compose.yml` |
+| Infrastructure as Code | Terraform (VPC, EKS, EC2, IAM, S3 state) | `terraform/` |
+| Cloud | AWS | `terraform/` |
+| Continuous Integration | Jenkins, shared library | `Jenkinsfile`, [jenkins-shared-library](https://github.com/Satyams-git/jenkins-shared-library) |
+| Testing | Jest unit tests | `tests/` |
+| DevSecOps | Trivy image scanning | `Jenkinsfile` (Security Scan stage) |
+| Orchestration | Kubernetes (StatefulSet, Deployment, Job, HPA, probes) | `kubernetes/` |
+| Ingress and TLS | NGINX Ingress Controller, cert-manager, Let's Encrypt | `kubernetes/10-ingress.yaml`, `kubernetes/00-cluster-issuer.yml` |
+| GitOps / Continuous Delivery | Argo CD | `argocd/application.yaml` |
+| Package management | Helm (cluster add-ons) | Step 5 below |
 
-## ✨ Features
+---
 
-- 🎨 Modern and responsive UI with dark mode support
-- 🔐 Secure JWT-based authentication
-- 🛒 Real-time cart management with Redux
-- 📱 Mobile-first design approach
-- 🔍 Advanced product search and filtering
-- 💳 Secure checkout process
-- 📦 Multiple product categories
-- 👤 User profiles and order history
-- 🌙 Dark/Light theme support
+## Table of contents
 
-## 🏗️ Architecture
+1. [Architecture](#architecture)
+2. [Repository layout](#repository-layout)
+3. [Before you start](#before-you-start)
+4. [Step 0 — Fork and personalise](#step-0--fork-and-personalise)
+5. [Step 1 — Run locally with Docker Compose](#step-1--run-locally-with-docker-compose)
+6. [Step 2 — Create the AWS infrastructure with Terraform](#step-2--create-the-aws-infrastructure-with-terraform)
+7. [Step 3 — Set up Jenkins (CI)](#step-3--set-up-jenkins-ci)
+8. [Step 4 — Connect kubectl to EKS](#step-4--connect-kubectl-to-eks)
+9. [Step 5 — Install the cluster add-ons with Helm](#step-5--install-the-cluster-add-ons-with-helm)
+10. [Step 6 — Create the application secrets](#step-6--create-the-application-secrets)
+11. [Step 7 — Deploy with Argo CD (CD)](#step-7--deploy-with-argo-cd-cd)
+12. [Step 8 — DNS and HTTPS](#step-8--dns-and-https)
+13. [Step 9 — Verify everything](#step-9--verify-everything)
+14. [Troubleshooting](#troubleshooting)
+15. [Teardown](#teardown-do-not-skip-this)
+16. [Security notes and known limitations](#security-notes-and-known-limitations)
 
-QualiBytesShop follows a three-tier architecture pattern:
+---
 
-### 1. Presentation Tier (Frontend)
-- Next.js React Components
-- Redux for State Management
-- Tailwind CSS for Styling
-- Client-side Routing
-- Responsive UI Components
+## Architecture
 
-### 2. Application Tier (Backend)
-- Next.js API Routes
-- Business Logic
-- Authentication & Authorization
-- Request Validation
-- Error Handling
-- Data Processing
+```mermaid
+flowchart LR
+    dev([Developer]) -- git push --> gh[(GitHub<br/>app repo)]
+    gh -- webhook --> jenkins[Jenkins on EC2]
 
-### 3. Data Tier (Database)
-- MongoDB Database
-- Mongoose ODM
-- Data Models
-- CRUD Operations
-- Data Validation
+    subgraph CI [Jenkins pipeline]
+      direction TB
+      t[Unit tests] --> b[Build images] --> s[Trivy scan] --> p[Push to Docker Hub] --> u[Update image tags<br/>in kubernetes/]
+    end
+    jenkins --> CI
+    p --> hub[(Docker Hub)]
+    u -- commit --> gh
 
-## PreRequisites
+    subgraph EKS [AWS EKS cluster - private subnets]
+      argo[Argo CD] --> app[QBShop pods<br/>Deployment + HPA]
+      argo --> mongo[(MongoDB<br/>StatefulSet + EBS volume)]
+      argo --> job[Migration Job]
+      ing[NGINX Ingress<br/>+ cert-manager TLS] --> app
+      app --> mongo
+    end
 
-> [!IMPORTANT]  
-> Before you begin setting up this project, make sure the following tools are installed and configured properly on your system:
-
-## Setup & Initialization <br/>
-
-### 1. Install Terraform
-* Install Terraform<br/>
-#### Linux & macOS
-```bash
-curl -fsSL https://apt.releases.hashicorp.com/gpg | sudo apt-key add -
-sudo apt-add-repository "deb [arch=amd64] https://apt.releases.hashicorp.com $(lsb_release -cs) main"
-sudo apt-get update && sudo apt-get install terraform
-```
-### Verify Installation
-```bash
-terraform -v
-```
-### Initialize Terraform
-```bash
-terraform init
-```
-### 2. Install AWS CLI
-AWS CLI (Command Line Interface) allows you to interact with AWS services directly from the command line.
-
-```bash
-curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-sudo apt install unzip
-unzip awscliv2.zip
-sudo ./aws/install
+    argo -- watches --> gh
+    hub -- image pull --> app
+    user([Shop visitor]) -- HTTPS --> lb[AWS Load Balancer] --> ing
 ```
 
- ```aws configure```
+**How a change reaches production**
 
-> #### This will prompt you to enter:<br/>
-- **AWS Access Key ID:**<br/>
-- **AWS Secret Access Key:**<br/>
-- **Default region name:**<br/>
-- **Default output format:**<br/>
+1. You push code to GitHub. The webhook starts the Jenkins pipeline.
+2. Jenkins runs the unit tests, builds two images (the app and the database migration), scans them with Trivy and pushes them to Docker Hub with the build number as the tag.
+3. Jenkins commits the new tag into `kubernetes/*.yaml`. **Jenkins never touches the cluster.**
+4. Argo CD sees the commit and applies the manifests. Kubernetes rolls out the new pods.
+5. After every sync, Argo CD runs the migration Job, which loads the product catalogue into MongoDB.
 
-> [!NOTE] 
-> Make sure the IAM user you're using has the necessary permissions. You’ll need an AWS IAM Role with programmatic access enabled, along with the Access Key and Secret Key.
+The app itself has three tiers: the Next.js pages (presentation), the Next.js API routes under `src/app/api` (application) and MongoDB (data).
 
-## Getting Started
+## Repository layout
 
-> Follow the steps below to get your infrastructure up and running using Terraform:<br/>
+```
+.
+├── src/                    # Next.js app (pages, components, API routes)
+│   ├── app/api/            #   REST API: auth, products, cart, orders, health
+│   └── lib/                #   DB connection, auth helpers, validation, pricing
+├── tests/                  # Jest unit tests (npm test)
+├── scripts/
+│   ├── migrate-data.ts           # Loads .db/db.json into MongoDB
+│   ├── Dockerfile.migration      # Image for the migration Job
+│   └── create-k8s-secrets.sh     # Creates the Kubernetes Secret (Step 6)
+├── .db/db.json             # Product catalogue (seed data)
+├── Dockerfile              # App image (multi-stage, non-root)
+├── docker-compose.yml      # Local environment
+├── .env.example            # Template for your local .env
+├── Jenkinsfile             # CI pipeline
+├── kubernetes/             # Manifests that Argo CD deploys
+├── argocd/application.yaml # Argo CD Application
+├── terraform/              # AWS infrastructure (see terraform/README.md)
+└── CHANGE-ME.md            # Every value you must replace with your own
+```
 
-1. **Clone the Repository:**
-First, clone this repo to your local machine:<br/>
+## Before you start
+
+### Accounts
+
+- **AWS** account with permission to create VPC, EC2, EKS and IAM resources
+- **GitHub** account
+- **Docker Hub** account, with an [access token](https://docs.docker.com/security/for-developers/access-tokens/) (use the token, not your password)
+- A **domain name** you control (any cheap domain works), for HTTPS in Step 8
+
+### Tools on your laptop (or a Linux workstation)
+
+| Tool | Check |
+|---|---|
+| Git | `git --version` |
+| Docker with the Compose plugin | `docker compose version` |
+| AWS CLI v2, configured with `aws configure` (region `ap-south-1`) | `aws sts get-caller-identity` |
+| Terraform 1.10 or later | `terraform version` |
+| kubectl | `kubectl version --client` |
+| Helm 3 | `helm version` |
+| OpenSSL | `openssl version` |
+
+> [!WARNING]
+> **This project costs money.** The EKS control plane, the NAT gateway, the load balancer and the EC2 instances are billed per hour while they exist. Do the whole project in one or two sittings, and **always run the [Teardown](#teardown-do-not-skip-this) at the end.**
+> Set up an [AWS Budget alert](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) before you start.
+
+## Step 0 — Fork and personalise
+
+1. Fork **both** repositories to your GitHub account:
+   - this app repository
+   - [jenkins-shared-library](https://github.com/Satyams-git/jenkins-shared-library). You do not need to change anything in it.
+2. Clone **your** fork of the app:
+   ```bash
+   git clone https://github.com/<your-user>/Qualibytes-Ecommerce.git
+   cd Qualibytes-Ecommerce
+   ```
+3. Follow **[CHANGE-ME.md](CHANGE-ME.md)**: replace the Docker Hub user, domain, e-mail and repository URL with yours, then commit and push.
+
+## Step 1 — Run locally with Docker Compose
+
+Always get the app running locally before you deploy it anywhere.
+
 ```bash
-git clone https://github.com/Satyams-git/Qualibytes-Ecommerce
+cp .env.example .env
+```
+
+Open `.env` and fill in the two empty values:
+
+```bash
+openssl rand -hex 16   # paste as MONGO_ROOT_PASSWORD
+openssl rand -hex 32   # paste as JWT_SECRET
+```
+
+Start everything:
+
+```bash
+docker compose up -d --build     # the first build takes several minutes
+docker compose ps                # mongodb: healthy, migration: exited (0), app: healthy
+docker compose logs migration    # should end with "Migration completed successfully"
+```
+
+Open <http://localhost:3000>, register a user, add products to the cart and place an order.
+
+**What is going on:** Compose starts MongoDB, waits until it is *healthy*, runs the migration container once, and starts the app only after the migration *completed successfully* (`depends_on` conditions in `docker-compose.yml`).
+
+Optional, without Docker: `npm ci`, `npm test`, `npm run dev`.
+
+Stop and clean up:
+
+```bash
+docker compose down -v    # -v also deletes the database volume
+```
+
+## Step 2 — Create the AWS infrastructure with Terraform
+
+Terraform creates a VPC, an EKS cluster (worker nodes in private subnets, EBS CSI driver included) and an EC2 instance for Jenkins. The details are in **[terraform/README.md](terraform/README.md)**.
+
+```bash
 cd terraform
-```
-2. **Generate SSH Key Pair:**
-Create a new SSH key to access your EC2 instance:
-```bash
-ssh-keygen -f qualibytes-key
-```
-This will prompt you to create a new key file named qualibytes-key.
 
-3. **Private key permission:** Change your private key permission:
-```bash
-chmod 400 qualibytes-key
-```
+# SSH key pair for the Jenkins server
+ssh-keygen -t ed25519 -f qualibytes-key -N ""
 
-4. **Initialize Terraform:**
-Initialize the Terraform working directory to download required providers:
-```bash
-terraform init
-```
-5. **Review the Execution Plan:**
-Before applying changes, always check the execution plan:
-```bash
+# S3 bucket for the Terraform state (bucket names are global: make yours unique)
+BUCKET="tfstate-qbshop-$(whoami)-$RANDOM"
+aws s3api create-bucket --bucket "$BUCKET" --region ap-south-1 \
+  --create-bucket-configuration LocationConstraint=ap-south-1
+aws s3api put-bucket-versioning --bucket "$BUCKET" \
+  --versioning-configuration Status=Enabled
+echo "$BUCKET"   # copy this name
+
+cp backend.hcl.example backend.hcl              # paste the bucket name
+cp terraform.tfvars.example terraform.tfvars    # paste your IP: curl -s https://checkip.amazonaws.com
+
+terraform init -backend-config=backend.hcl
 terraform plan
-```
-6. **Apply the Configuration:**
-Now, apply the changes and create the infrastructure:
-```bash
-terraform apply
-```
-> Confirm with `yes` when prompted.
-
-7. **Access Your EC2 Instance;** <br/>
-After deployment, grab the public IP of your EC2 instance from the output or AWS Console, then connect using SSH:
-```bash
-ssh -i qualibytes-key ubuntu@<public-ip>
-```
-8. **Update your kubeconfig:**
-wherever you want to access your eks wheather it is yur local machine or bastion server this command will help you to interact with your eks.
-> [!CAUTION]
-> you need to configure aws cli first to execute this command:
-
-```bash
-aws configure
+terraform apply          # about 15-20 minutes
+terraform output
 ```
 
-```bash
-aws eks --region ap-south-1 update-kubeconfig --name qualibytes-eks-cluster
-```
-9. **Check your cluster:**
-```bash
-kubectl get nodes
-```
+The outputs give you the Jenkins URL, the SSH command and the `kubectl` command for the next steps.
 
-## Jenkins Setup Steps
-> [!TIP]
-> Check if jenkins service is running:
+## Step 3 — Set up Jenkins (CI)
+
+### 3.1 Wait for the tools to install
+
+The EC2 instance installs Jenkins, Docker, Trivy and the other tools on first boot. This takes about 5 minutes.
 
 ```bash
-sudo systemctl status jenkins
-```
-## Steps to Access Jenkins & Install Plugins
-
-#### 1. **Open Jenkins in Browser:**
-> Use your public IP with port 8080:
->**http://<public_IP>:8080**
-
-#### 2. **Initial Admin password:**
-> Start the service and get the Jenkins initial admin password:
-> ```bash
-> sudo cat /var/lib/jenkins/secrets/initialAdminPassword
-> ```
-
-#### 3. **Start Jenkins (*If Not Running*):**
-> Get the Jenkins initial admin password:
-> ```bash
-> sudo systemctl enable jenkins
-> sudo systemctl restart jenkins
-> ```
-#### 4. **Install Essential Plugins:**
-> - Navigate to:
-> **Manage Jenkins → Plugins → Available Plugins**<br/>
-> - Search and install the following:<br/>
->   - **Docker Pipeline**<br/>
->   - **Pipeline View**
-
-
-#### 5. **Set Up Docker & GitHub Credentials in Jenkins (Global Credentials)**<br/>
->
-> - GitHub Credentials:
->   - Go to:
-**Jenkins → Manage Jenkins → Credentials → (Global) → Add Credentials**
-> - Use:
->   - Kind: **Username with password**
->   - ID: **github-credentials**<br/>
-
-
-> - DockerHub Credentials:
-> Go to the same Global Credentials section
-> - Use:
->   - Kind: **Username with password**
->   - ID: **docker-hub-credentials**
-> [Notes:]
-> Use these IDs in your Jenkins pipeline for secure access to GitHub and DockerHub
-
-#### 6. Jenkins Shared Library Setup:
-> - `Configure Trusted Pipeline Library`:
->   - Go to:
-> **Jenkins → Manage Jenkins → Configure System**
-> Scroll to Global Pipeline Libraries section
->
-> - **Add a New Shared Library:** 
-> - **Name:** shared
-> - **Default Version:** main
-> - **Project Repository URL:** `https://github.com/<your user-name/jenkins-shared-libraries`.
->
-> [Notes:] 
-> Make sure the repo contains a proper directory structure eq: vars/<br/>
-	
-#### 7. Setup Pipeline<br/>
-> - Create New Pipeline Job<br/>
->   - **Name:** qbShop<br/>
->   - **Type:** Pipeline<br/>
-> Press `Okey`<br/>
-
-> > In **General**<br/>
-> > - **Description:** qbShop<br/>
-> > - **Check the box:** `GitHub project`<br/>
-> > - **GitHub Repo URL:** `https://github.com/<your user-name/qualibytes-ecommerce-app`<br/>
->
-> > In **Trigger**<br/>
-> > - **Check the box:**`GitHub hook trigger for GITScm polling`<br/>
->
-> > In **Pipeline**<br/>
-> > - **Definition:** `Pipeline script from SCM`<br/>
-> > - **SCM:** `Git`<br/>
-> > - **Repository URL:** `https://github.com/<your user-name/qualibytes-ecommerce-app`<br/>
-> > - **Credentials:** `github-credentials`<br/>
-> > - **Branch:** master<br/>
-> > - **Script Path:** `Jenkinsfile`<br/>
-
-#### **Fork Required Repos**<br/>
-> > Fork App Repo:<br/>
-> > * Open the `Jenkinsfile`<br/>
-> > * Change the DockerHub username to yours<br/>
->
-> > **Fork Shared Library Repo:**<br/>
-> > * Edit `vars/update_k8s_manifest.groovy`<br/>
-> > * Update with your `DockerHub username`<br/>
-> 
-> > **Setup Webhook**<br/>
-> > In GitHub:<br/>
-> >  * Go to **`Settings` → `Webhooks`**<br/>
-> >  * Add a new webhook pointing to your Jenkins URL<br/>
-> >  * Select: **`GitHub hook trigger for GITScm polling`** in Jenkins job<br/>
->
-> > **Trigger the Pipeline**<br/>
-> > Click **`Build Now`** in Jenkins
-
-#### **8. CD – Continuous Deployment Setup**<br/>
-**Prerequisites:**<br/>
-Before configuring CD, make sure the following tools are installed:<br/>
-* Installations Required:<br/>
-**kubectl**<br/>
-**AWS CLI**
-
-**SSH into Bastion Server**<br/>
-* Connect to your Bastion EC2 instance via SSH.
-
-**Note:**<br/>
-This is not the node where Jenkins is running. This is the intermediate EC2 (Bastion Host) used for accessing private resources like your EKS cluster.
-
-**8. Configure AWS CLI on Bastion Server**
-Run the AWS configure command:<br/>
-```bash
-aws configure
-```
-Add your Access Key and Secret Key when prompted.
-
-**9. Update Kubeconfig for EKS**<br/>
-Run the following important command:
-```bash
-aws eks update-kubeconfig --region eu-west-1 --name qualibytes-eks-cluster
-```
-* This command maps your EKS cluster with your Bastion server.
-* It helps to communicate with EKS components.
-
-**10. Argo CD Setup**<br/>
-Create a Namespace for Argo CD<br/>
-```bash
-kubectl create namespace argocd
-```
-1. Install Argo CD using Manifest
-```bash
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-```
-2. Watch Pod Creation
-```bash
-watch kubectl get pods -n argocd
-```
-3. This helps monitor when all Argo CD pods are up and running.<br/>
-
-4. Check Argo CD Services
-```bash
-kubectl get svc -n argocd
+ssh -i qualibytes-key ubuntu@<jenkins_public_ip>
+sudo tail -f /var/log/cloud-init-output.log    # wait for "Installation complete"
+sudo cat /var/lib/jenkins/secrets/initialAdminPassword
 ```
 
-5. Change Argo CD Server Service to NodePort
+### 3.2 First login
+
+Open `http://<jenkins_public_ip>:8080`, paste the initial admin password, choose **Install suggested plugins** and create your admin user.
+
+Then install these plugins (**Manage Jenkins → Plugins → Available**): **GitHub Integration** (webhook trigger) and **Workspace Cleanup** (if it is not already installed).
+
+### 3.3 Credentials
+
+**Manage Jenkins → Credentials → System → Global credentials → Add Credentials**
+
+| ID | Kind | Username | Password |
+|---|---|---|---|
+| `docker-hub-credentials` | Username with password | Docker Hub username | Docker Hub **access token** |
+| `github-credentials` | Username with password | GitHub username | GitHub [personal access token](https://github.com/settings/tokens) with write access to your app fork (fine-grained: *Contents: Read and write*) |
+
+### 3.4 Shared library
+
+**Manage Jenkins → System → Global Trusted Pipeline Libraries → Add**
+
+- Name: `Shared`
+- Default version: `main`
+- Retrieval method: **Modern SCM → Git**, Project repository: `https://github.com/<your-user>/jenkins-shared-library.git`
+
+The `Jenkinsfile` loads a fixed release of the library, `@Library('Shared@v2.0.0')`. Make sure your fork has that tag: forks copy tags, or you can create it with `git tag v2.0.0 && git push origin v2.0.0`.
+
+### 3.5 Pipeline job
+
+**New Item → name `qbshop` → Pipeline → OK**
+
+- **Build Triggers:** tick *GitHub hook trigger for GITScm polling*
+- **Pipeline:** *Pipeline script from SCM*
+  - SCM: Git, Repository URL: your app fork, Credentials: `github-credentials`
+  - Branch: `*/main`
+  - Script Path: `Jenkinsfile`
+
+### 3.6 GitHub webhook
+
+In **your app fork → Settings → Webhooks → Add webhook**:
+
+- Payload URL: `http://<jenkins_public_ip>:8080/github-webhook/` (the trailing slash matters)
+- Content type: `application/json`
+- Events: *Just the push event*
+
+The Jenkins security group lets in only your IP and GitHub's webhook IP ranges.
+
+### 3.7 First build
+
+Click **Build Now**. A successful run:
+
+1. runs the unit tests,
+2. builds, scans and pushes `<you>/qbshop-app:<build-number>` and `<you>/qbshop-migration:<build-number>`,
+3. pushes a commit `ci: deploy image tag <n> [ci skip]` that updates `kubernetes/`.
+
+That commit fires the webhook again. The next build sees that the commit came from Jenkins, and stops in the *Skip CI Commits* stage with status **NOT_BUILT**. This is what prevents an endless build loop.
+
+> [!NOTE]
+> The build is expected to end **UNSTABLE** (yellow) at the Trivy stage: the app still uses Next.js 14, which no longer gets security fixes. Open the archived `trivy-*.txt` report to see the findings. See [Security notes](#security-notes-and-known-limitations).
+
+## Step 4 — Connect kubectl to EKS
+
+Run this on your laptop, with the **same AWS identity** that ran `terraform apply`. Terraform gave that identity admin access to the cluster.
+
 ```bash
-kubectl patch svc argocd-server -n argocd -p '{"spec": {"type": "NodePort"}}'
+aws eks update-kubeconfig --region ap-south-1 --name qualibytes-eks-cluster
+kubectl get nodes                                   # 2 nodes, STATUS Ready
+kubectl get pods -n kube-system | grep ebs-csi      # EBS CSI driver running
 ```
 
-11. Access Argo CD GUI<br/>
-Check Argo CD Server Port (again, post NodePort change)<br/>
+## Step 5 — Install the cluster add-ons with Helm
+
 ```bash
-kubectl get svc -n argocd
-```
-1. Port Forward to Access Argo CD in Browser<br/>
- Forward Argo CD service to access the GUI:
-```bash
-kubectl port-forward svc/argocd-server -n argocd <your-port>:443 --address=0.0.0.0 &
-```
-2. Replace <your-port> with a local port of your choice (e.g., 8080).<br/>
- Now, open https://<bastion-ip>:<your-port> in your browser.
-
-
-Get the Argo CD Admin Password<br/>
-```bash
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo
-```
-1. Log in to the Argo CD GUI
-* Username: admin
-* Password: (Use the decoded password from the previous command)
-
-2. Update Your Password
-* On the left panel of Argo CD GUI, click on "User Info"
-* Select Update Password and change it.
-
-### **Deploy Your Application in Argo CD GUI**<br/>
-
-> 1. On the Argo CD homepage, click on the “New App” button.<br/>
-
-> 2. Fill in the following details:<br/>
->  -  **Application Name:**
-> `Enter your desired app name`
->  -  **Project Name:**
-> Select `default` from the dropdown.
->    * **Sync Policy:**
-> Choose `Automatic`.
-
-> 3. In the `Source` section:
-> - **Repo URL:**
-> Add the Git repository URL that contains your Kubernetes manifests.
-> - **Path:** 
- `Kubernetes` (or the actual path inside the repo where your manifests reside)
-
-> 4. In the “Destination” section:
->  -  **Cluster URL:**
- https://kubernetes.default.svc (usually shown as "default")
->  -    **Namespace:**
- qualibytes-ecommerce-app (or your desired namespace)
-
-> 5. Click on “Create”.
-
-## Nginx ingress controller:<br/>
-> 1. Install the Nginx Ingress Controller using Helm:
-```bash
-kubectl create namespace ingress-nginx
-```
-> 2. Add the Nginx Ingress Controller Helm repository:
-```bash
+# NGINX Ingress Controller - creates the AWS load balancer
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-helm repo update
-```
-> 3. Install the Nginx Ingress Controller:
-```bash
-helm install nginx-ingress ingress-nginx/ingress-nginx \
-  --namespace ingress-nginx \
-  --set controller.service.type=LoadBalancer
-```
-> 4. Check the status of the Nginx Ingress Controller:
-```bash
-kubectl get pods -n ingress-nginx
-```
-> 5. Get the external IP address of the LoadBalancer service:
-```bash
-kubectl get svc -n ingress-nginx
-```
+helm install ingress-nginx ingress-nginx/ingress-nginx \
+  --namespace ingress-nginx --create-namespace
 
-## Install Cert-Manager
-
-> 1. **Jetpack:** Add the Jetstack Helm repository:
-```bash
+# cert-manager - gets TLS certificates from Let's Encrypt
 helm repo add jetstack https://charts.jetstack.io
-helm repo update
-```
-> 2. **Cert-Manager:** Install the Cert-Manager Helm chart:
-```bash
 helm install cert-manager jetstack/cert-manager \
-  --namespace cert-manager \
-  --create-namespace \
-  --version v1.12.0 \
-  --set installCRDs=true
-``` 
-> 3. **Check pods:**Check the status of the Cert-Manager pods:
-```bash
+  --namespace cert-manager --create-namespace \
+  --set crds.enabled=true
+
+# metrics-server - CPU/memory metrics, needed by the HorizontalPodAutoscaler
+helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+helm install metrics-server metrics-server/metrics-server --namespace kube-system
+
+helm repo update
+kubectl get pods -n ingress-nginx
 kubectl get pods -n cert-manager
+kubectl top nodes        # works once metrics-server is ready (about 1 minute)
 ```
 
-> 4. **DNS Setup:** Find your DNS name from the LoadBalancer service:
+## Step 6 — Create the application secrets
+
+Passwords and keys are **not** stored in Git. Create them directly in the cluster:
+
 ```bash
-kubectl get svc nginx-ingress-ingress-nginx-controller -n ingress-nginx -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+./scripts/create-k8s-secrets.sh
+kubectl get secret qbshop-secrets -n qbshop
 ```
-> 5. Create a DNS record for your domain pointing to the LoadBalancer IP.
-> - Go to your godaddy dashboard and create a new CNAME record and map the DNS just your got in the terminal.
 
+The script generates a random MongoDB password and JWT secret, and creates the `qbshop` namespace and the `qbshop-secrets` Secret. Run it **before** the first Argo CD sync, or the pods cannot start.
 
-### **HTTPS:**
-> #### 1. **Update your manifests to enable HTTPS:**
-> > `04-configmap.yaml`
-> > ```bash
-> > apiVersion: v1
-> > kind: ConfigMap
-> > metadata:
-> >   name: qbshop-config
-> >   namespace: qbshop
-> > data:
-> >   MONGODB_URI: "mongodb://mongodb-service:27017/easyshop"
-> >   NODE_ENV: "production"
-> >   NEXT_PUBLIC_API_URL: "https://qbshop.asriv.shop/api"
-> >   NEXTAUTH_URL: "https://qbshop.asriv.shop/"
-> >   NEXTAUTH_SECRET: "HmaFjYZ2jbUK7Ef+wZrBiJei4ZNGBAJ5IdiOGAyQegw="
-> >   JWT_SECRET: "e5e425764a34a2117ec2028bd53d6f1388e7b90aeae9fa7735f2469ea3a6cc8c"
-> > ```
+## Step 7 — Deploy with Argo CD (CD)
 
-> #### 2. **Update your manifests to enable HTTPS:**
-> > `10-ingress.yaml`
-> > ```bash
-> > apiVersion: networking.k8s.io/v1
-> > kind: Ingress
-> > metadata:
-> >   name: qbshop-ingress
-> >   namespace: qbshop
-> >   annotations:
-> >     nginx.ingress.kubernetes.io/proxy-body-size: "50m"
-> >     kubernetes.io/ingress.class: "nginx"
-> >     cert-manager.io/cluster-issuer: "letsencrypt-prod"
-> >     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-> > spec:
-> >   tls:
-> >   - hosts:
-> >     - qbshop.asriv.shop
-> >     secretName: qbshop-tls
-> >   rules:
-> >   - host: qbshop.asriv.shop
-> >     http:
-> >       paths:
-> >       - path: /
-> >         pathType: Prefix
-> >         backend:
-> >           service:
-> >             name: qbshop-service
-> >             port:
-> >               number: 80
-> > ```
+```bash
+# Install Argo CD
+kubectl create namespace argocd
+kubectl apply -n argocd --server-side \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl wait --for=condition=available deployment --all -n argocd --timeout=300s
 
-> #### 3. **Apply your manifests:**
-> ```bash
-> kubectl apply -f 00-cluster-issuer.yaml
-> kubectl apply -f 04-configmap.yaml
-> kubectl apply -f 10-ingress.yaml
-> ```
+# Admin password
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" | base64 -d; echo
 
-> #### 4. **Commands to check the status:**
->
->> ```bash
->> kubectl get certificate -n qbshop
->> ```
+# Open the UI on your laptop: https://localhost:8085 (user: admin)
+kubectl port-forward svc/argocd-server -n argocd 8085:443
+```
 
->> ```bash
->> kubectl describe certificate qbshop-tls -n qbshop
->> ```
->
->> ```bash
->> kubectl logs -n cert-manager -l app=cert-manager
->> ```
->
->> ```bash
->> kubectl get challenges -n qbshop
->> ```
->
->> ```bash
->> kubectl describe challenges -n qbshop
->> ```
+In a second terminal, create the Application. It is defined in Git, like everything else:
 
-## **Congratulations!** <br/>
+```bash
+kubectl apply -f argocd/application.yaml
+kubectl get applications -n argocd     # SYNC STATUS: Synced, HEALTH: Healthy
+kubectl get pods -n qbshop -w
+```
 
-### Your project is now deployed.
+You should see `mongodb-0` (1/1 Running), two `qbshop-...` pods (1/1 Running) and a `db-migration-...` pod (Completed).
+
+> The port-forward only listens on your own machine. Do not expose the Argo CD UI on a public IP.
+> After the first login, change the admin password in **User Info → Update Password**.
+
+## Step 8 — DNS and HTTPS
+
+Get the address of the load balancer:
+
+```bash
+kubectl get svc ingress-nginx-controller -n ingress-nginx \
+  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; echo
+```
+
+At your DNS provider, create a **CNAME** record from your domain (the host in `kubernetes/10-ingress.yaml`) to that address.
+
+> A root domain (`example.com` without a subdomain) usually cannot be a CNAME. Use a subdomain such as `shop.example.com`, or your provider's ALIAS/ANAME record, and remove any host you don't use from `10-ingress.yaml`.
+
+When DNS works, cert-manager completes the Let's Encrypt challenge automatically:
+
+```bash
+nslookup <your-domain>                    # must return the load balancer
+kubectl get certificate -n qbshop         # READY: True after 1-5 minutes
+```
+
+Open `https://<your-domain>`.
+
+## Step 9 — Verify everything
+
+```bash
+# Health endpoints
+curl -s https://<your-domain>/api/health           # {"status":"ok"}
+curl -s https://<your-domain>/api/health/ready     # {"status":"ready"}  (MongoDB reachable)
+
+# HTTP is redirected to HTTPS
+curl -sI http://<your-domain> | head -1            # 308 Permanent Redirect
+
+# Autoscaler has CPU metrics
+kubectl get hpa -n qbshop                          # TARGETS shows a percentage, not <unknown>
+```
+
+**Try the full GitOps loop:** change some text in `src/`, commit and push. Watch Jenkins build, push the image and commit the new tag. Then watch Argo CD roll out the new pods, with no `kubectl` from you.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `docker compose up` stops with *Set MONGO_ROOT_PASSWORD in .env* | `.env` missing or incomplete | `cp .env.example .env` and fill it in |
+| Login works on Compose over `http://<ip>:3000` but you are logged out right away | Browser rejects the `Secure` cookie on plain HTTP | Keep `COOKIE_SECURE=false` in `.env` for HTTP. Kubernetes uses HTTPS and `true` |
+| Jenkins page does not load | Your IP changed, or Jenkins is still installing | Update `admin_cidr` and `terraform apply`. Check `/var/log/cloud-init-output.log` |
+| `permission denied ... docker.sock` in Jenkins | Jenkins was not restarted after joining the `docker` group | `sudo systemctl restart jenkins` |
+| Webhook shows a red ✗ in GitHub | Wrong URL, or Jenkins not reachable | URL must end in `/github-webhook/`. Check the security group |
+| Build fails at *Update Kubernetes Manifests* with 403 | GitHub token cannot write to the repo | Token needs *Contents: Read and write* on your fork |
+| Pods in `CreateContainerConfigError` | Secret missing | Run `./scripts/create-k8s-secrets.sh` (Step 6) |
+| `mongodb-0` stays `Pending` | Volume not created | `kubectl describe pvc -n qbshop`. Check that the `aws-ebs-csi-driver` add-on is *Active* in the EKS console |
+| App pods `0/1 Running` | Readiness probe: MongoDB not reachable | `kubectl logs -n qbshop deploy/qbshop` and `kubectl logs -n qbshop mongodb-0` |
+| `ImagePullBackOff` | Image name or tag does not exist on Docker Hub | Check the Docker Hub user in the manifests and that the pipeline pushed |
+| Argo CD: *no matches for kind ClusterIssuer* | cert-manager not installed | Step 5 |
+| Certificate stays `READY: False` | DNS not pointing to the load balancer yet | `kubectl describe challenge -n qbshop`. Wait for DNS, then check again |
+| HPA shows `<unknown>` | metrics-server missing | Step 5 |
+
+## Teardown (do not skip this)
+
+Delete things in this order. The load balancer was created by Kubernetes, not Terraform: if it still exists, `terraform destroy` cannot delete the VPC.
+
+```bash
+# 1. Stop Argo CD from re-creating the app, then delete it
+kubectl delete -f argocd/application.yaml
+kubectl delete namespace qbshop            # also deletes the MongoDB EBS volume claim
+
+# 2. Delete the load balancer (wait until this command returns)
+helm uninstall ingress-nginx -n ingress-nginx
+
+# 3. Delete the infrastructure (about 15 minutes)
+cd terraform
+terraform destroy
+```
+
+Finally, delete the S3 state bucket if you are completely done, and check the AWS console (EC2 → Load Balancers, EC2 → Volumes) for anything left over.
+
+## Security notes and known limitations
+
+**What this project already does**
+
+- No secrets in Git: `.env` is ignored, and Kubernetes secrets are created with a script (Step 6).
+- The login token lives in an `httpOnly`, `Secure` cookie that JavaScript cannot read.
+- Prices and totals are always calculated on the server from the database.
+- Admin-only API routes check the user's role. Redirects after login only go to paths on the same site.
+- Containers run as a non-root user. MongoDB requires a password and is not exposed outside the cluster.
+- Worker nodes are in private subnets. SSH and the Jenkins UI are open to your IP only.
+- Every image is scanned by Trivy before it is pushed.
+
+**Known limitations, good topics for an extension task**
+
+| Limitation | Why it matters | Next step |
+|---|---|---|
+| **Next.js 14 is end-of-life.** 14.2.35 is the last release of that line. | Some published vulnerabilities are only fixed in Next.js 15+. This project switches off the affected features it does not need (image optimisation, Server Actions), but Trivy still reports the package. | Upgrade to a supported Next.js version, then set `failOnVulnerabilities: true` in the Jenkinsfile |
+| **The community Ingress NGINX controller was retired in March 2026** and no longer receives security fixes. | It is the internet-facing entry point of the cluster. | Migrate to the Gateway API with a maintained implementation, or another maintained Ingress controller |
+| Secrets are created by a script | The values exist only in the cluster, and nothing records who changed them | External Secrets Operator with AWS Secrets Manager, or Sealed Secrets |
+| MongoDB is a single pod using the root user | No high availability, and too many privileges for the app | A MongoDB replica set or a managed database, and a dedicated app user with `readWrite` on one database |
+| Spot nodes and one NAT gateway | Cheaper, but less resilient | On-demand nodes and one NAT gateway per AZ for production |
+| No monitoring yet | You cannot see errors or load | kube-prometheus-stack (Prometheus + Grafana) and a log stack such as Loki |
