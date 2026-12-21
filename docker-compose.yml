@@ -1,38 +1,48 @@
-version: '3.8'
+# =============================================================
+# QualiBytesShop - local environment
+#
+#   cp .env.example .env      # then fill in the CHANGE-ME values
+#   docker compose up -d --build
+#   open http://localhost:3000
+#
+# Start order: mongodb (healthy) -> migration (completed) -> app
+# =============================================================
 
 services:
   mongodb:
-    image: mongo:latest
+    # Pin the version: "latest" can change under you without warning
+    image: mongo:7.0
     container_name: qbs-mongodb
-    ports:
-      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+    # No "ports:" section on purpose: the database is reachable only by
+    # the other containers on this network, not from the internet.
     volumes:
       - mongodb_data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
     networks:
-      - easyshop-network
+      - qbshop-network
 
   migration:
-    image: satyamsri/qualibytes-shop-migration:latest
     build:
       context: .
       dockerfile: scripts/Dockerfile.migration
     container_name: qbs-migration
-    env_file:
-      - .env.local
+    environment:
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@mongodb:27017/easyshop?authSource=admin
     depends_on:
       mongodb:
         condition: service_healthy
     networks:
-      - easyshop-network
+      - qbshop-network
 
   app:
-    image: satyamsri/qualibytes-shop-app:latest 
     build:
       context: .
       dockerfile: Dockerfile
@@ -40,18 +50,20 @@ services:
     ports:
       - "3000:3000"
     env_file:
-      - .env.local
+      - .env
+    environment:
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@mongodb:27017/easyshop?authSource=admin
     depends_on:
       migration:
         condition: service_completed_successfully
     networks:
-      - easyshop-network
+      - qbshop-network
     restart: unless-stopped
 
 networks:
-  easyshop-network:
-    name: easyshop-network
+  qbshop-network:
+    name: qbshop-network
 
 volumes:
   mongodb_data:
-    name: mongodb_data
+    name: qbshop_mongodb_data

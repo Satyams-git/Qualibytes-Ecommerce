@@ -1,41 +1,47 @@
-# Stage 1: Development/Build Stage
-FROM node:18-alpine AS builder
+# =============================================================
+# QualiBytesShop - application image (multi-stage build)
+#
+# Stage 1 installs all dependencies and builds the Next.js app.
+# Stage 2 copies only the standalone output, so the final image
+# contains no source code, no dev dependencies and no build tools.
+# =============================================================
 
-# Set working directory
+# ---------- Stage 1: build ----------
+FROM node:22-alpine AS builder
+
 WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
 
-# Install necessary build dependencies
-RUN apk add --no-cache python3 make g++
-
-# Copy package files
-COPY package*.json ./
-
-# Install dependencies
+# Copy only the package files first, so Docker can cache the
+# dependency layer until package.json / package-lock.json change.
+COPY package.json package-lock.json ./
 RUN npm ci
 
-# Copy all project files
 COPY . .
-
-# Build the Next.js application
 RUN npm run build
 
-# Stage 2: Production Stage
-FROM node:18-alpine AS runner
+# ---------- Stage 2: run ----------
+FROM node:22-alpine AS runner
 
-# Set working directory
 WORKDIR /app
 
-# Copy necessary files from builder stage
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
 
-# Set environment variables
-ENV NODE_ENV=production
-ENV PORT=3000
+# The official Node image already contains a non-root user called "node"
+# (uid 1000). Files are owned by it and the app runs as it.
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder --chown=node:node /app/public ./public
 
-# Expose the port the app runs on
+USER node
+
 EXPOSE 3000
 
-# Command to run the application
+# Docker / Docker Compose health status (Kubernetes uses its own probes)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+
 CMD ["node", "server.js"]
