@@ -1,13 +1,14 @@
+# ClusterIP: reachable only inside the cluster. Users reach the app through
+# the Ingress (10-ingress.yaml), so no NodePort needs to be opened.
 apiVersion: v1
 kind: Service
 metadata:
   name: qbshop-service
   namespace: qbshop
 spec:
-  type: NodePort
+  type: ClusterIP
   ports:
     - port: 80
       targetPort: 3000
-      nodePort: 30000
   selector:
     app: qbshop

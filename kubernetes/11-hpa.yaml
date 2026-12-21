@@ -1,3 +1,6 @@
+# Scales the app between 2 and 5 pods based on CPU usage.
+# Needs metrics-server in the cluster (see README). Without it the HPA
+# shows "<unknown>" for CPU and never scales.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

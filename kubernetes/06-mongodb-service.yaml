@@ -1,9 +1,13 @@
+# Headless Service (clusterIP: None) for the MongoDB StatefulSet.
+# It gives the pod a stable DNS name: mongodb-service.qbshop.svc.cluster.local
+# The database is only reachable from inside the cluster.
 apiVersion: v1
 kind: Service
 metadata:
   name: mongodb-service
   namespace: qbshop
 spec:
+  clusterIP: None
   ports:
     - port: 27017
       targetPort: 27017

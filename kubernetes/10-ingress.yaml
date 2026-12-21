@@ -4,34 +4,40 @@ metadata:
   name: qbshop-ingress
   namespace: qbshop
   annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: '50m'
-    cert-manager.io/cluster-issuer: 'letsencrypt-prod'
-    nginx.ingress.kubernetes.io/ssl-redirect: 'false'
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    # cert-manager creates the TLS certificate in the "qbshop-tls" Secret
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    # Send every HTTP request to HTTPS
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
 spec:
   ingressClassName: nginx
   tls:
-  - hosts:
-    - qbshop.ishwarrugs.shop
-    - ishwarrugs.shop
-    secretName: qbshop-tls
+    - hosts:
+        # CHANGE-ME: your domain(s)
+        - qbshop.ishwarrugs.shop
+        - ishwarrugs.shop
+      secretName: qbshop-tls
   rules:
-  - host: qbshop.ishwarrugs.shop
-    http:
-      paths:
-      - path: /
-        pathType: Prefix
-        backend:
-          service:
-            name: qbshop-service
-            port:
-              number: 80
-  - host: ishwarrugs.shop
-    http:
-      paths:
-      - path: /
-        pathType: Prefix
-        backend:
-          service:
-            name: qbshop-service
-            port:
-              number: 80
+    # CHANGE-ME: your domain
+    - host: qbshop.ishwarrugs.shop
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: qbshop-service
+                port:
+                  number: 80
+    # CHANGE-ME: your domain
+    - host: ishwarrugs.shop
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: qbshop-service
+                port:
+                  number: 80

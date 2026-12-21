@@ -1,0 +1,29 @@
+# Argo CD Application for QualiBytesShop.
+#
+# Argo CD watches the kubernetes/ folder of this repository and keeps the
+# cluster in sync with it. Jenkins never talks to the cluster: it only
+# updates the image tags in Git, and Argo CD deploys the change (GitOps).
+#
+#   kubectl apply -f argocd/application.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: qbshop
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # CHANGE-ME: your fork of this repository
+    repoURL: https://github.com/Satyams-git/Qualibytes-Ecommerce.git
+    # The branch your Jenkins pipeline pushes the new image tags to
+    targetRevision: main
+    path: kubernetes
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: qbshop
+  syncPolicy:
+    automated:
+      # Delete resources that were removed from Git
+      prune: true
+      # Undo manual changes made with kubectl
+      selfHeal: true

@@ -13,33 +13,27 @@ spec:
       labels:
         app: qbshop
     spec:
+      securityContext:
+        # The image runs as the non-root "node" user (uid 1000)
+        runAsNonRoot: true
+        runAsUser: 1000
       containers:
         - name: qbs-app
-          image: satyamsri9389/qbshop-app:4
+          # CHANGE-ME: your Docker Hub username.
+          # Jenkins replaces the tag after every successful build.
+          image: satyamsri/qbshop-app:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 3000
+          # Non-secret settings from the ConfigMap, secrets from the Secret.
+          # Each variable is defined in exactly one place.
           envFrom:
             - configMapRef:
                 name: qbshop-config
             - secretRef:
                 name: qbshop-secrets
-          env:
-            - name: NEXTAUTH_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: qbshop-config
-                  key: NEXTAUTH_URL
-            - name: NEXTAUTH_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: qbshop-secrets
-                  key: NEXTAUTH_SECRET
-            - name: JWT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: qbshop-secrets
-                  key: JWT_SECRET
+          securityContext:
+            allowPrivilegeEscalation: false
           resources:
             requests:
               memory: "256Mi"
@@ -47,21 +41,24 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+          # Gives the app up to 5 minutes to start before the other probes begin
           startupProbe:
             httpGet:
-              path: /
+              path: /api/health
               port: 3000
             failureThreshold: 30
             periodSeconds: 10
+          # Ready = can reach MongoDB. If not, traffic stops but the pod is not restarted.
           readinessProbe:
             httpGet:
-              path: /
+              path: /api/health/ready
               port: 3000
-            initialDelaySeconds: 20
             periodSeconds: 15
+            timeoutSeconds: 5
+          # Alive = the Node.js process answers. If not, Kubernetes restarts the container.
           livenessProbe:
             httpGet:
-              path: /
+              path: /api/health
               port: 3000
-            initialDelaySeconds: 25
             periodSeconds: 20
+            timeoutSeconds: 5

@@ -1,12 +1,16 @@
+# Non-secret settings for the app.
+# Passwords and keys do NOT belong here: a ConfigMap is stored in plain
+# text and is committed to Git. They live in the "qbshop-secrets" Secret,
+# which is created by scripts/create-k8s-secrets.sh and never committed.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: qbshop-config
   namespace: qbshop
 data:
-  MONGODB_URI: "mongodb://mongodb-service:27017/easyshop"
   NODE_ENV: "production"
-  NEXT_PUBLIC_API_URL: "https://qbshop.ishwarrugs.shop/api"
-  NEXTAUTH_URL: "https://qbshop.ishwarrugs.shop/"
-  NEXTAUTH_SECRET: "HmaFjYZ2jbUK7Ef+wZrBiJei4ZNGBAJ5IdiOGAyQegw="
-  JWT_SECRET: "e5e425764a34a2117ec2028bd53d6f1388e7b90aeae9fa7735f2469ea3a6cc8c"
+  # Server-side code calls the app's own API inside the same pod,
+  # so this does not need your public domain.
+  NEXT_PUBLIC_API_URL: "http://localhost:3000/api"
+  # The site is served over HTTPS by the Ingress, so cookies get the Secure flag
+  COOKIE_SECURE: "true"

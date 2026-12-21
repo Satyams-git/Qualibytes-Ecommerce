@@ -1,16 +1,35 @@
+# Loads the product catalogue into MongoDB.
+#
+# Argo CD runs it as a PostSync hook: after every sync, once MongoDB and the
+# app are applied. "BeforeHookCreation" deletes the previous Job first,
+# which avoids the "field is immutable" error when the image tag changes.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: db-migration
   namespace: qbshop
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
+  backoffLimit: 4
+  # Remove the finished Job (and its pod) after 1 hour
+  ttlSecondsAfterFinished: 3600
   template:
     spec:
-      containers:
-      - name: qbs-migration
-        image: satyamsri9389/qbshop-migration:4
-        imagePullPolicy: Always
-        env:
-        - name: MONGODB_URI
-          value: "mongodb://mongodb-service:27017/easyshop"
       restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: qbs-migration
+          # CHANGE-ME: your Docker Hub username.
+          # Jenkins replaces the tag after every successful build.
+          image: satyamsri/qbshop-migration:latest
+          imagePullPolicy: Always
+          env:
+            - name: MONGODB_URI
+              valueFrom:
+                secretKeyRef:
+                  name: qbshop-secrets
+                  key: MONGODB_URI

@@ -15,10 +15,24 @@ spec:
         app: mongodb
     spec:
       containers:
-        - name: qbs-mongodb
-          image: mongo:latest
+        - name: mongodb
+          # Pinned version: "latest" could jump to a new major version on a
+          # pod restart and refuse to open the existing data files.
+          image: mongo:7.0
           ports:
             - containerPort: 27017
+          env:
+            # The admin user is created on first start from the Secret
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: qbshop-secrets
+                  key: MONGO_ROOT_USERNAME
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: qbshop-secrets
+                  key: MONGO_ROOT_PASSWORD
           volumeMounts:
             - name: mongodb-storage
               mountPath: /data/db
@@ -29,14 +43,28 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
 
+  # One EBS volume per pod, created automatically.
+  # Needs the EBS CSI driver, which Terraform installs (terraform/eks.tf).
   volumeClaimTemplates:
     - metadata:
         name: mongodb-storage
       spec:
         accessModes:
           - ReadWriteOnce
-      #  storageClassName: gp2   # AWS EBS storage class
+        storageClassName: gp2
         resources:
           requests:
             storage: 5Gi
