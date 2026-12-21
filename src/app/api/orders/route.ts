@@ -4,54 +4,59 @@ import Order from '@/lib/models/order';
 import Cart from '@/lib/models/cart';
 import Product from '@/lib/models/product';
 import { requireAuth } from '@/lib/auth/utils';
+import { parsePagination } from '@/lib/validation';
+import { orderTotal, priceItems, PricingError } from '@/lib/pricing';
 
-// Get user's orders
+/** Replace each item's product id with a small product summary. */
+async function populateItems(items: any[]) {
+  const ids = items.map((item) => item.product);
+  const products = await Product.find({ originalId: { $in: ids } });
+  const byId = new Map(products.map((p: any) => [p.originalId, p]));
+
+  return items.map((item) => {
+    const itemObj = typeof item.toObject === 'function' ? item.toObject() : item;
+    const product: any = byId.get(item.product);
+    return {
+      ...itemObj,
+      product: product
+        ? {
+            _id: product._id,
+            originalId: product.originalId,
+            title: product.title,
+            price: product.price,
+            image: product.image,
+          }
+        : null,
+    };
+  });
+}
+
+// Get the logged-in user's orders
 export async function GET(request: NextRequest) {
   try {
     const auth = await requireAuth(request);
     await dbConnect();
-    
+
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '5');
-    const skip = (page - 1) * limit;
-    
+    const { page, limit, skip } = parsePagination(
+      searchParams.get('page'),
+      searchParams.get('limit'),
+      5
+    );
+
     const orders = await Order.find({ user: auth.userId })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit);
-    
-    // Populate product details
+
     const populatedOrders = await Promise.all(
-      orders.map(async (order) => {
-        const populatedItems = await Promise.all(
-          order.items.map(async (item: any) => {
-            const product = await Product.findOne({ originalId: item.product });
-            const itemObj = typeof item.toObject === 'function' ? item.toObject() : item;
-            return {
-              ...itemObj,
-              product: product ? {
-                _id: product._id,
-                title: product.title,
-                price: product.price,
-                image: product.image
-              } : null
-            };
-          })
-        );
-        
-        return {
-          ...order.toObject(),
-          items: populatedItems
-        };
-      })
+      orders.map(async (order) => ({
+        ...order.toObject(),
+        items: await populateItems(order.items),
+      }))
     );
-    
-    return NextResponse.json({
-      orders: populatedOrders,
-      page,
-      limit
-    });
+
+    return NextResponse.json({ orders: populatedOrders, page, limit });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || 'Internal Server Error' },
@@ -60,27 +65,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-interface OrderItemInput {
-  productId: string;
-  quantity: number;
-  price: number;
-}
-
-// Create new order from cart
+// Create a new order
 export async function POST(request: NextRequest) {
   try {
     const auth = await requireAuth(request);
     await dbConnect();
-    
-    const body = await request.json();
-    const { shippingAddress, billingAddress, paymentMethod, items, total } = body;
-    
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      return NextResponse.json(
-        { error: 'Invalid order items' },
-        { status: 400 }
-      );
-    }
+
+    // Note: any "price" or "total" sent by the browser is ignored.
+    const { shippingAddress, billingAddress, paymentMethod, items } = await request.json();
 
     if (!shippingAddress || !billingAddress) {
       return NextResponse.json(
@@ -90,79 +82,50 @@ export async function POST(request: NextRequest) {
     }
 
     if (!paymentMethod) {
-      return NextResponse.json(
-        { error: 'Payment method is required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Payment method is required' }, { status: 400 });
     }
-    
-    // Map shipping address to match schema
-    const mappedShippingAddress = {
-      fullName: shippingAddress.title,
-      address: shippingAddress.streetAddress,
-      city: shippingAddress.city,
-      postalCode: shippingAddress.zip,
-      country: shippingAddress.country
-    };
 
-    let order;
-    try {
-      // Create order with mapped data
-      order = await Order.create({
-        user: auth.userId,
-        items: items.map((item: OrderItemInput) => ({
-          product: item.productId,
-          quantity: item.quantity,
-          price: item.price
-        })),
-        total,
-        shippingAddress: mappedShippingAddress,
-        paymentMethod,
-        status: 'pending',
-        paymentStatus: 'pending'
-      });
+    // Load the real prices from the database
+    const ids = Array.isArray(items) ? items.map((item: any) => String(item?.productId)) : [];
+    const products = await Product.find({ originalId: { $in: ids } }, 'originalId price');
+    const pricedItems = priceItems(items, products);
 
-      // Clear the cart
-      await Cart.findOneAndDelete({ user: auth.userId });
-
-      return NextResponse.json({
-        message: 'Order created successfully',
-        order: order
-      });
-    } catch (error: any) {
-      console.error('Error creating order:', error);
-      return NextResponse.json(
-        { error: error.message || 'Failed to create order' },
-        { status: 500 }
-      );
-    }
-    
-    // Populate product details
-    const populatedItems = await Promise.all(
-      order.items.map(async (item: any) => {
-        const product = await Product.findOne({ originalId: item.product });
-        const itemObj = typeof item.toObject === 'function' ? item.toObject() : item;
-        return {
-          ...itemObj,
-          product: product ? {
-            _id: product._id,
-            title: product.title,
-            price: product.price,
-            image: product.image,
-            originalId: product.originalId
-          } : null
-        };
-      })
-    );
-    
-    return NextResponse.json({
-      ...order.toObject(),
-      items: populatedItems
+    const order = await Order.create({
+      user: auth.userId,
+      items: pricedItems,
+      total: orderTotal(pricedItems),
+      shippingAddress: {
+        fullName: shippingAddress.title,
+        address: shippingAddress.streetAddress,
+        city: shippingAddress.city,
+        postalCode: shippingAddress.zip,
+        country: shippingAddress.country,
+      },
+      paymentMethod: String(paymentMethod),
+      status: 'pending',
+      paymentStatus: 'pending',
     });
-  } catch (error: any) {
+
+    // The cart is emptied once the order exists
+    await Cart.findOneAndDelete({ user: auth.userId });
+
     return NextResponse.json(
-      { error: error.message || 'Internal Server Error' },
-      { status: error.message === 'Authentication required' ? 401 : 500 }
+      {
+        message: 'Order created successfully',
+        order: { ...order.toObject(), items: await populateItems(order.items) },
+      },
+      { status: 201 }
     );
+  } catch (error: any) {
+    if (error instanceof PricingError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    if (error.message === 'Authentication required') {
+      return NextResponse.json({ error: error.message }, { status: 401 });
+    }
+    // Log the details on the server, but don't send internal errors
+    // (database addresses, stack details) to the browser
+    console.error('Error creating order:', error);
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
 }

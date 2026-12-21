@@ -51,13 +51,10 @@ cartSchema.pre('save', async function(next) {
   next();
 });
 
-// Delete existing model if it exists
-if (mongoose.models.Cart) {
-  delete mongoose.models.Cart;
-}
-
-// Delete existing model collection
-mongoose.connection.collections['carts']?.drop();
-
-const Cart = mongoose.model<ICart>('Cart', cartSchema);
+// Reuse the model if it was already compiled (for example after a hot
+// reload). The old code dropped the whole "carts" collection here, which
+// deleted every user's cart each time the server started.
+const Cart =
+  (mongoose.models.Cart as mongoose.Model<ICart>) ||
+  mongoose.model<ICart>('Cart', cartSchema);
 export default Cart;

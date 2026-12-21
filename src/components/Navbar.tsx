@@ -1,6 +1,6 @@
 "use client";
 
-import { authenticated, removeCookies } from "@/app/actions";
+import { checkSession, logout } from "@/lib/session";
 import Logo from "@/assets/Logo";
 import { setAuthenticated } from "@/lib/features/auth/authSlice";
 import { useAppSelector } from "@/lib/hooks";
@@ -44,7 +44,7 @@ const Navbar = () => {
   useEffect(() => {
     const authentication = async () => {
       try {
-        const res = await authenticated();
+        const res = await checkSession();
         dispatch(setAuthenticated(res));
       } catch (error) {
         console.log(error);
@@ -56,7 +56,7 @@ const Navbar = () => {
 
   const handleLogout = async () => {
     try {
-      await removeCookies();
+      await logout();
       setIsConfirm(false);
       dispatch(setAuthenticated(false));
       router.push("/login");

@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from "mongoose";
 
 interface MongooseCache {
   conn: typeof mongoose | null;
@@ -6,22 +6,26 @@ interface MongooseCache {
 }
 
 declare global {
+  // eslint-disable-next-line no-var
   var mongoose: MongooseCache | undefined;
 }
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/easyshop';
+/*
+ * Reuse one connection across requests (and across hot reloads in dev).
+ */
+const cached: MongooseCache = global.mongoose || { conn: null, promise: null };
+global.mongoose = cached;
 
-if (!MONGODB_URI) {
-  throw new Error('Please define the MONGODB_URI environment variable inside .env');
-}
+function getMongoUri(): string {
+  const uri = process.env.MONGODB_URI;
+  if (uri) return uri;
 
-let cached: MongooseCache = (global.mongoose as MongooseCache) || {
-  conn: null,
-  promise: null,
-};
-
-if (!global.mongoose) {
-  global.mongoose = cached;
+  // A local fallback is convenient for `npm run dev`, but in production a
+  // missing variable must fail loudly instead of silently using localhost.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("MONGODB_URI is not set");
+  }
+  return "mongodb://localhost:27017/easyshop";
 }
 
 async function dbConnect() {
@@ -30,13 +34,7 @@ async function dbConnect() {
   }
 
   if (!cached.promise) {
-    const opts = {
-      bufferCommands: false,
-    };
-
-    cached.promise = mongoose.connect(MONGODB_URI, opts).then((mongoose) => {
-      return mongoose;
-    });
+    cached.promise = mongoose.connect(getMongoUri(), { bufferCommands: false });
   }
 
   try {

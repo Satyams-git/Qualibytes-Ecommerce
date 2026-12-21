@@ -2,7 +2,11 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://easyshop-mongodb:27017/easyshop';
+const MONGODB_URI = process.env.MONGODB_URI;
+if (!MONGODB_URI) {
+  console.error('MONGODB_URI is not set');
+  process.exit(1);
+}
 const scriptDir = path.resolve(path.dirname(''));
 
 // Product Schema
@@ -50,10 +54,11 @@ function getImagePath(originalPath: string, shopCategory: string): string {
 
 async function migrateData() {
   try {
-    console.log('Attempting to connect to MongoDB at:', MONGODB_URI);
+    // Do not print the URI: it contains the database password
+    console.log('Connecting to MongoDB...');
     
     // Connect to MongoDB with options
-    await mongoose.connect(MONGODB_URI, {
+    await mongoose.connect(MONGODB_URI as string, {
       serverSelectionTimeoutMS: 5000, // Timeout after 5s instead of 30s
       socketTimeoutMS: 45000, // Close sockets after 45s
     });
@@ -107,6 +112,9 @@ async function migrateData() {
     console.log('Migration completed successfully');
   } catch (error) {
     console.error('Migration failed:', error);
+    // A non-zero exit code makes the Kubernetes Job (and Docker Compose)
+    // report the failure instead of showing a false "Completed".
+    process.exitCode = 1;
   } finally {
     await mongoose.disconnect();
   }

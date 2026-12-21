@@ -30,24 +30,28 @@ export async function GET(
   }
 }
 
-// Create single product
-export async function POST(
-  request: NextRequest,
-  { params }: { params: { productId: string } }
-) {
+// Create single product (admin only)
+export async function POST(request: NextRequest) {
   try {
+    // Without this check, anyone on the internet could add products
+    const auth = await requireAuth(request);
+    if (auth.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 403 }
+      );
+    }
+
     await dbConnect();
-    
     const body = await request.json();
-    
     const product = await Product.create(body);
-    
-    return NextResponse.json(product);
+
+    return NextResponse.json(product, { status: 201 });
   } catch (error: any) {
     console.error('Product error:', error);
     return NextResponse.json(
       { error: error.message || 'Internal Server Error' },
-      { status: 500 }
+      { status: error.message === 'Authentication required' ? 401 : 500 }
     );
   }
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Cart from '@/lib/models/cart';
 import { requireAuth } from '@/lib/auth/utils';
+import { isValidQuantity } from '@/lib/validation';
 
 // Update cart item quantity
 export async function PUT(
@@ -14,7 +15,14 @@ export async function PUT(
     
     const body = await request.json();
     const { quantity } = body;
-    
+
+    if (!isValidQuantity(quantity)) {
+      return NextResponse.json(
+        { error: 'Quantity must be a whole number between 1 and 100' },
+        { status: 400 }
+      );
+    }
+
     const cart = await Cart.findOne({ user: auth.userId });
     if (!cart) {
       return NextResponse.json(
@@ -35,6 +43,7 @@ export async function PUT(
     }
     
     cart.items[itemIndex].quantity = quantity;
+    // The cart total is recalculated by the pre-save hook in the Cart model
     await cart.save();
     
     return NextResponse.json(cart);

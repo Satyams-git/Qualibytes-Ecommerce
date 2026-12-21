@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { getTokenFromRequest, isAuthenticated } from "./lib/auth/utils";
+import { isAuthenticated } from "./lib/auth/utils";
+import { safeRedirectPath } from "./lib/validation";
 
 export async function middleware(request: NextRequest) {
-  // Get token and check auth status
-  const token = getTokenFromRequest(request);
-  const isAuth = token ? await isAuthenticated(request) : null;
+  // Check the login token (null when missing, expired or invalid)
+  const isAuth = await isAuthenticated(request);
   
   // Define protected and auth pages
   const isAuthPage = request.nextUrl.pathname.startsWith("/login") || 
@@ -24,11 +24,9 @@ export async function middleware(request: NextRequest) {
 
   // If trying to access auth pages while logged in
   if (isAuthPage && isAuth) {
-    const redirectTo = request.nextUrl.searchParams.get('redirect');
-    if (redirectTo) {
-      return NextResponse.redirect(new URL(redirectTo, request.url));
-    }
-    return NextResponse.redirect(new URL("/", request.url));
+    // Only same-site paths are allowed, to prevent an open redirect
+    const redirectTo = safeRedirectPath(request.nextUrl.searchParams.get("redirect"));
+    return NextResponse.redirect(new URL(redirectTo, request.url));
   }
 
   // If trying to access admin pages without admin role

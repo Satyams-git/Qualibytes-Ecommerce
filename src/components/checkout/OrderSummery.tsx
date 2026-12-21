@@ -56,9 +56,6 @@ const OrderSummery = ({ shippingData, billingData }: OrderSummeryProps) => {
         throw new Error('Please fill in both shipping and billing addresses');
       }
 
-      console.log('Shipping address:', shippingData);
-      console.log('Billing address:', billingData);
-
       // Validate addresses
       const validateAddress = (address: any, type: string) => {
         const missingFields = Object.entries(address)
@@ -73,31 +70,17 @@ const OrderSummery = ({ shippingData, billingData }: OrderSummeryProps) => {
       validateAddress(shippingData, 'shipping');
       validateAddress(billingData, 'billing');
 
-      console.log('Submitting order with data:', {
-        shippingAddress: shippingData,
-        billingAddress: billingData,
-        paymentMethod: selectedMethod,
-        items: cartItems.map(item => ({
-          productId: item._id,
-          quantity: item.amount || 1,
-          price: item.price
-        })),
-        total: totalPrice(cartItems) + 20
-      });
-
       const orderData = {
         shippingAddress: shippingData,
         billingAddress: billingData,
         paymentMethod: selectedMethod,
+        // Only ids and quantities are sent. The server looks up the real
+        // prices and calculates the total itself.
         items: cartItems.map(item => ({
           productId: item._id,
           quantity: item.amount || 1,
-          price: item.price
         })),
-        total: totalPrice(cartItems) + 20 // Including shipping and tax
       };
-
-      console.log('Submitting order with data:', orderData);
 
       const response = await fetch('/api/orders', {
         method: 'POST',
@@ -108,15 +91,10 @@ const OrderSummery = ({ shippingData, billingData }: OrderSummeryProps) => {
       });
 
       const data = await response.json();
-      console.log('Server response:', data);
       
       if (!response.ok) {
         throw new Error(data.error || 'Failed to place order');
       }
-
-      // Clear cart and redirect on success
-      cartItems.forEach(item => dispatch(removeFromCart(item._id)));
-      window.location.href = '/checkout/success';
 
       // Clear cart and redirect to success page
       cartItems.forEach(item => dispatch(removeFromCart(item._id)));

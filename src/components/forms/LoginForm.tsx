@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
-import { createCookies } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -21,6 +20,7 @@ import {
   setCurrentUser,
 } from "@/lib/features/auth/authSlice";
 import fetchData from "@/lib/fetchDataFromApi";
+import { safeRedirectPath } from "@/lib/validation";
 import { useAppSelector } from "@/lib/hooks";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Dispatch, SetStateAction, useState } from "react";
@@ -49,8 +49,8 @@ export function LoginForm({ setIsOpen }: LoginFormProps) {
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      email: "demo@gmail.com",
-      password: "test1234",
+      email: "",
+      password: "",
     },
   });
 
@@ -59,7 +59,6 @@ export function LoginForm({ setIsOpen }: LoginFormProps) {
 
     try {
       const res = await fetchData.post("/auth/login", values);
-      await createCookies(res.data.token);
       dispatch(setCurrentUser(res.data.user as User));
       dispatch(setAuthenticated(true));
       form.reset();
@@ -73,7 +72,9 @@ export function LoginForm({ setIsOpen }: LoginFormProps) {
       });
 
       // Handle redirection based on redirect parameter
-      const redirectTo = searchParams.get('redirect');
+      const redirectTo = searchParams.get('redirect')
+        ? safeRedirectPath(searchParams.get('redirect'))
+        : null;
       if (redirectTo) {
         if (redirectTo === '/checkout' && cartItems.length === 0) {
           router.replace('/');

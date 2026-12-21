@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import User from "@/lib/models/user";
 import dbConnect from "@/lib/db";
-import { generateToken } from "@/lib/auth/utils";
+import { generateToken, setAuthCookie } from "@/lib/auth/utils";
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,7 +10,12 @@ export async function POST(request: NextRequest) {
     const { name, email, password } = body;
 
     // Validate required fields
-    if (!name || !email || !password) {
+    if (
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !name.trim()
+    ) {
       return NextResponse.json(
         { error: "Please provide all required fields" },
         { status: 400 }
@@ -35,7 +40,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Check if user already exists
-    const userExists = await User.findOne({ email });
+    const userExists = await User.findOne({ email: email.toLowerCase() });
     if (userExists) {
       return NextResponse.json(
         { error: "User already exists" },
@@ -63,23 +68,16 @@ export async function POST(request: NextRequest) {
         email: user.email,
         role: user.role,
       },
-      token,
     });
 
-    // Set cookie
-    response.cookies.set({
-      name: "token",
-      value: token,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      path: "/",
-    });
+    // Same httpOnly cookie settings as the login route
+    setAuthCookie(response, token);
 
     return response;
-  } catch (error: any) {
+  } catch (error) {
+    console.error("Registration error:", error);
     return NextResponse.json(
-      { error: error.message || "Something went wrong" },
+      { error: "Something went wrong" },
       { status: 500 }
     );
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { removeCookies } from "@/app/actions";
+import { logout } from "@/lib/session";
 import { setAuthenticated } from "@/lib/features/auth/authSlice";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
@@ -37,7 +37,7 @@ const ProfileSidebar = () => {
   const [isConfirm, setIsConfirm] = useState(false);
 
   const handleLogout = async () => {
-    await removeCookies();
+    await logout();
     dispatch(setAuthenticated(false));
     setIsConfirm(false);
     router.push("/");
