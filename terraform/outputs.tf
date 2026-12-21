@@ -1,13 +1,12 @@
 output "region" {
-  description = "The AWS region where resources are created"
-  value       = local.region
+  description = "AWS region"
+  value       = var.aws_region
 }
 
 output "vpc_id" {
-  description = "The ID of the created VPC"
+  description = "ID of the VPC"
   value       = module.vpc.vpc_id
 }
-
 
 output "eks_cluster_name" {
   description = "EKS cluster name"
@@ -15,17 +14,26 @@ output "eks_cluster_name" {
 }
 
 output "eks_cluster_endpoint" {
-  description = "EKS cluster API endpoint"
+  description = "EKS API endpoint"
   value       = module.eks.cluster_endpoint
 }
 
-
-output "public_ip" {
-  description = "Public IP of the EC2 instance"
-  value       = aws_instance.testinstance.public_ip
+output "configure_kubectl" {
+  description = "Run this to point kubectl at the new cluster"
+  value       = "aws eks update-kubeconfig --region ${var.aws_region} --name ${module.eks.cluster_name}"
 }
 
-output "eks_node_group_public_ips" {
-  description = "Public IPs of the EKS node group instances"
-  value       = data.aws_instances.eks_nodes.public_ips
+output "jenkins_public_ip" {
+  description = "Public IP of the Jenkins server"
+  value       = aws_instance.jenkins.public_ip
+}
+
+output "jenkins_url" {
+  description = "Jenkins web UI"
+  value       = "http://${aws_instance.jenkins.public_ip}:8080"
+}
+
+output "ssh_to_jenkins" {
+  description = "SSH command for the Jenkins server"
+  value       = "ssh -i qualibytes-key ubuntu@${aws_instance.jenkins.public_ip}"
 }

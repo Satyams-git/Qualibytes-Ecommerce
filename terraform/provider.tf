@@ -1,30 +1,37 @@
 terraform {
-  required_version = ">= 1.2.0, < 2.0.0"
+  # 1.10+ is needed for S3 state locking without DynamoDB (see backend.tf)
+  required_version = ">= 1.10.0, < 2.0.0"
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 4.57"
+      version = "~> 5.95"
     }
   }
 }
 
-locals {
+provider "aws" {
+  region = var.aws_region
 
-  region          = "ap-south-1"
-  name            = "qualibytes-eks-cluster"
+  # Every resource that supports tags gets these, which makes cost
+  # tracking and cleanup in the AWS console much easier.
+  default_tags {
+    tags = local.tags
+  }
+}
+
+locals {
+  name = var.cluster_name
+
   vpc_cidr        = "10.0.0.0/16"
-  azs             = ["ap-south-1a", "ap-south-1b"]
+  azs             = ["${var.aws_region}a", "${var.aws_region}b"]
   public_subnets  = ["10.0.1.0/24", "10.0.2.0/24"]
   private_subnets = ["10.0.3.0/24", "10.0.4.0/24"]
   intra_subnets   = ["10.0.5.0/24", "10.0.6.0/24"]
+
   tags = {
-    example = local.name
+    Project     = "qualibytes-shop"
+    Environment = var.environment
+    ManagedBy   = "terraform"
   }
-
-}
-
-provider "aws" {
-
-  region = local.region
-
 }

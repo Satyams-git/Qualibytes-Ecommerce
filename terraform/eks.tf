@@ -1,10 +1,17 @@
 module "eks" {
-
   source  = "terraform-aws-modules/eks/aws"
-  version = "19.15.1"
+  version = "~> 20.37"
 
-  cluster_name                   = local.name
+  cluster_name    = local.name
+  cluster_version = var.kubernetes_version
+
+  # The API endpoint is public so you can run kubectl from your laptop.
+  # Access still requires valid AWS credentials for this cluster.
   cluster_endpoint_public_access = true
+
+  # Gives the IAM identity that runs "terraform apply" admin access to the
+  # cluster (through an EKS access entry).
+  enable_cluster_creator_admin_permissions = true
 
   cluster_addons = {
     coredns = {
@@ -16,58 +23,56 @@ module "eks" {
     vpc-cni = {
       most_recent = true
     }
+    # Lets Kubernetes create EBS volumes for PersistentVolumeClaims
+    # (MongoDB's data volume). Without it, MongoDB stays "Pending".
+    aws-ebs-csi-driver = {
+      most_recent              = true
+      service_account_role_arn = module.ebs_csi_irsa.iam_role_arn
+    }
   }
 
-  vpc_id                   = module.vpc.vpc_id
-  subnet_ids               = module.vpc.public_subnets
+  vpc_id = module.vpc.vpc_id
+  # Worker nodes go in PRIVATE subnets: they get no public IP and cannot be
+  # reached from the internet. Users reach the app through the load balancer.
+  subnet_ids               = module.vpc.private_subnets
   control_plane_subnet_ids = module.vpc.intra_subnets
 
-  # EKS Managed Node Group(s)
-
-  eks_managed_node_group_defaults = {
-
-    instance_types = ["t2.large"]
-
-    attach_cluster_primary_security_group = true
-
-  }
-
-
   eks_managed_node_groups = {
-
     qualibytes-demo-ng = {
+      # Amazon Linux 2023. EKS has no Amazon Linux 2 images for 1.34 and later.
+      ami_type       = "AL2023_x86_64_STANDARD"
+      instance_types = var.node_instance_types
+      # Spot instances are much cheaper, but AWS can reclaim them at short notice
+      capacity_type = "SPOT"
+
       min_size     = 2
       max_size     = 3
       desired_size = 2
 
-      instance_types = ["t2.large"]
-      capacity_type  = "SPOT"
+      disk_size                  = 35
+      use_custom_launch_template = false # needed for disk_size to apply
 
-      disk_size = 35 
-      use_custom_launch_template = false  # Important to apply disk size!
-
-      tags = {
-        Name = "qualibytes-demo-ng"
-        Environment = "dev"
-        ExtraTag = "e-commerce-app"
+      labels = {
+        workload = "qbshop"
       }
     }
   }
- 
-  tags = local.tags
-
-
 }
 
-data "aws_instances" "eks_nodes" {
-  instance_tags = {
-    "eks:cluster-name" = module.eks.cluster_name
-  }
+# IAM role for the EBS CSI driver, assumed by its Kubernetes service
+# account through the cluster's OIDC provider ("IRSA"). The driver gets
+# only the EBS permissions it needs, instead of the node's whole role.
+module "ebs_csi_irsa" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.60"
 
-  filter {
-    name   = "instance-state-name"
-    values = ["running"]
-  }
+  role_name             = "${local.name}-ebs-csi"
+  attach_ebs_csi_policy = true
 
-  depends_on = [module.eks]
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["kube-system:ebs-csi-controller-sa"]
+    }
+  }
 }

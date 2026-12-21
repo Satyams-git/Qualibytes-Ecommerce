@@ -1,0 +1,4 @@
+# Copy to backend.hcl and set your own bucket name and region:
+#   cp backend.hcl.example backend.hcl
+bucket = "CHANGE-ME-tfstate-<your-name>-<random-number>"
+region = "ap-south-1"

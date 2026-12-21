@@ -1,94 +1,96 @@
-data "aws_ami" "os_image" {
-  owners = ["099720109477"]
+# Jenkins server: an Ubuntu 24.04 EC2 instance in a public subnet of the VPC.
+
+data "aws_ami" "ubuntu" {
+  owners      = ["099720109477"] # Canonical
   most_recent = true
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
   filter {
     name   = "state"
     values = ["available"]
   }
-  filter {
-    name = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/*24.04-amd64*"]
-  }
 }
 
-resource "aws_key_pair" "deployer" {
-  key_name   = "terra-automate-key"
-  public_key = file("qualibytes-key.pub")
+resource "aws_key_pair" "jenkins" {
+  key_name   = "${local.name}-jenkins-key"
+  public_key = file(var.ssh_public_key_path)
 }
 
-resource "aws_default_vpc" "default" {
-
-}
-
-resource "aws_security_group" "allow_user_to_connect" {
-  name        = "allow TLS"
-  description = "Allow user to connect"
-  vpc_id      = aws_default_vpc.default.id
-  ingress {
-    description = "port 22 allow"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    description = " allow all outgoing traffic "
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    description = "port 80 allow"
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    description = "port 443 allow"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    description = "port 8080 allow"
-    from_port   = 8080
-    to_port     = 8080
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-    ingress {
-    description = "port 8080 allow"
-    from_port   = 30000
-    to_port     = 32000
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
+resource "aws_security_group" "jenkins" {
+  name        = "${local.name}-jenkins-sg"
+  description = "Jenkins server: SSH and UI for the admin, webhooks from GitHub"
+  vpc_id      = module.vpc.vpc_id
 
   tags = {
-    Name = "mysecurity"
+    Name = "${local.name}-jenkins-sg"
   }
 }
 
-resource "aws_instance" "testinstance" {
-  ami             = data.aws_ami.os_image.id
-  instance_type   = var.instance_type 
-  key_name        = aws_key_pair.deployer.key_name
-  security_groups = [aws_security_group.allow_user_to_connect.name]
+# SSH only from your own IP. Opening port 22 to 0.0.0.0/0 invites
+# constant brute-force login attempts from bots.
+resource "aws_vpc_security_group_ingress_rule" "ssh_admin" {
+  security_group_id = aws_security_group.jenkins.id
+  description       = "SSH from admin"
+  cidr_ipv4         = var.admin_cidr
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+}
+
+resource "aws_vpc_security_group_ingress_rule" "jenkins_admin" {
+  security_group_id = aws_security_group.jenkins.id
+  description       = "Jenkins UI from admin"
+  cidr_ipv4         = var.admin_cidr
+  ip_protocol       = "tcp"
+  from_port         = 8080
+  to_port           = 8080
+}
+
+# GitHub must reach Jenkins to deliver push webhooks
+resource "aws_vpc_security_group_ingress_rule" "jenkins_github" {
+  for_each = toset(var.github_webhook_cidrs)
+
+  security_group_id = aws_security_group.jenkins.id
+  description       = "GitHub webhooks"
+  cidr_ipv4         = each.value
+  ip_protocol       = "tcp"
+  from_port         = 8080
+  to_port           = 8080
+}
+
+resource "aws_vpc_security_group_egress_rule" "all_outbound" {
+  security_group_id = aws_security_group.jenkins.id
+  description       = "All outbound traffic (packages, Docker Hub, GitHub)"
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
+resource "aws_instance" "jenkins" {
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = var.jenkins_instance_type
+  key_name               = aws_key_pair.jenkins.key_name
+  subnet_id              = module.vpc.public_subnets[0]
+  vpc_security_group_ids = [aws_security_group.jenkins.id]
+
+  # Installs Java, Jenkins, Docker, Trivy, AWS CLI, Helm and kubectl on first boot
   user_data = file("${path.module}/install_tools.sh")
-  tags = {
-    Name = "Jenkins-Automate"
+
+  # Require IMDSv2 for the instance metadata service (protects against
+  # SSRF attacks that try to steal the instance's credentials)
+  metadata_options {
+    http_tokens = "required"
   }
+
   root_block_device {
-    volume_size = 25
+    volume_size = 30
     volume_type = "gp3"
+    encrypted   = true
   }
-  
+
+  tags = {
+    Name = "${local.name}-jenkins"
+  }
 }

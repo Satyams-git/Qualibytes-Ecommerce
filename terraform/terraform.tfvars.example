@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars and edit:
+#   cp terraform.tfvars.example terraform.tfvars
+# terraform.tfvars is in .gitignore.
+
+# REQUIRED - your public IP followed by /32
+# Find it with: curl -s https://checkip.amazonaws.com
+admin_cidr = "CHANGE-ME/32"
+
+# Optional - defaults are shown
+# aws_region         = "ap-south-1"
+# environment        = "dev"
+# kubernetes_version = "1.35"
