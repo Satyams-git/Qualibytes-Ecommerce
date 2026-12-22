@@ -1,6 +1,6 @@
 # CHANGE-ME checklist
 
-This repository contains the trainer's own values: Docker Hub user `satyamsri`, domain `ishwarrugs.shop`, and so on. Replace them with **yours** before you run anything. Every place that needs a change is also marked with a `CHANGE-ME` comment in the file itself.
+This repository contains the trainer's own values: Docker Hub user `satyamsri`, domain `recruitingknights.com`, and so on. Replace them with **yours** before you run anything. Every place that needs a change is also marked with a `CHANGE-ME` comment in the file itself.
 
 ## 1. Values committed in the repository
 
@@ -18,7 +18,7 @@ Commit and push these changes to **your fork**.
 Then check that nothing was missed. This command should print nothing:
 
 ```bash
-grep -rnE "satyamsri|ishwarrugs|satyam\.du\.in|Satyams-git" \
+grep -rnE "satyamsri|recruitingknights|satyam\.du\.in|Satyams-git" \
   --exclude-dir=node_modules --exclude-dir=.git \
   --exclude=CHANGE-ME.md --exclude=README.md .
 ```

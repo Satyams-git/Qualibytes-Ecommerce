@@ -14,24 +14,12 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        # CHANGE-ME: your domain(s)
-        - qbshop.ishwarrugs.shop
-        - ishwarrugs.shop
+        # CHANGE-ME: your domain
+        - qbshop.recruitingknights.com
       secretName: qbshop-tls
   rules:
     # CHANGE-ME: your domain
-    - host: qbshop.ishwarrugs.shop
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: qbshop-service
-                port:
-                  number: 80
-    # CHANGE-ME: your domain
-    - host: ishwarrugs.shop
+    - host: qbshop.recruitingknights.com
       http:
         paths:
           - path: /
