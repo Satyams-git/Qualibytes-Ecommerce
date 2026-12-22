@@ -13,7 +13,7 @@ QualiBytesShop is a full-stack e-commerce app (Next.js 14, TypeScript, MongoDB).
 | DevSecOps | Trivy image scanning | `Jenkinsfile` (Security Scan stage) |
 | Orchestration | Kubernetes (StatefulSet, Deployment, Job, HPA, probes) | `kubernetes/` |
 | Ingress and TLS | NGINX Ingress Controller, cert-manager, Let's Encrypt | `kubernetes/10-ingress.yaml`, `kubernetes/00-cluster-issuer.yml` |
-| GitOps / Continuous Delivery | Argo CD | `argocd/application.yaml` |
+| GitOps / Continuous Delivery | Argo CD | `argocd/` |
 | Package management | Helm (cluster add-ons) | Step 5 below |
 
 ---
@@ -95,7 +95,7 @@ The app itself has three tiers: the Next.js pages (presentation), the Next.js AP
 ├── .env.example            # Template for your local .env
 ├── Jenkinsfile             # CI pipeline
 ├── kubernetes/             # Manifests that Argo CD deploys
-├── argocd/application.yaml # Argo CD Application
+├── argocd/                # Argo CD Application, UI Ingress and server settings
 ├── terraform/              # AWS infrastructure (see terraform/README.md)
 └── CHANGE-ME.md            # Every value you must replace with your own
 ```
@@ -325,15 +325,19 @@ kubectl apply -n argocd --server-side \
   -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 kubectl wait --for=condition=available deployment --all -n argocd --timeout=300s
 
-# Admin password
+# Admin password (user: admin)
 kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath="{.data.password}" | base64 -d; echo
 
-# Open the UI on your laptop: https://localhost:8085 (user: admin)
-kubectl port-forward svc/argocd-server -n argocd 8085:443
+# UI over HTTPS on its own domain, through the NGINX Ingress
+kubectl apply -f argocd/argocd-cmd-params-cm.yaml
+kubectl -n argocd rollout restart deployment argocd-server
+kubectl apply -f argocd/argocd-ingress.yaml
 ```
 
-In a second terminal, create the Application. It is defined in Git, like everything else:
+The UI opens at `https://argocd.<your-domain>` once DNS and the certificate are ready (Step 8). Until then, check the deployment with `kubectl`.
+
+Create the Application. It is defined in Git, like everything else:
 
 ```bash
 kubectl apply -f argocd/application.yaml
@@ -343,8 +347,7 @@ kubectl get pods -n qbshop -w
 
 You should see `mongodb-0` (1/1 Running), two `qbshop-...` pods (1/1 Running) and a `db-migration-...` pod (Completed).
 
-> The port-forward only listens on your own machine. Do not expose the Argo CD UI on a public IP.
-> After the first login, change the admin password in **User Info → Update Password**.
+> After the first login, change the admin password in **User Info → Update Password**. To limit who can reach the UI, uncomment `whitelist-source-range` in `argocd/argocd-ingress.yaml`.
 
 ## Step 8 — DNS and HTTPS
 
@@ -355,7 +358,12 @@ kubectl get svc ingress-nginx-controller -n ingress-nginx \
   -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; echo
 ```
 
-At your DNS provider, create a **CNAME** record from your domain (the host in `kubernetes/10-ingress.yaml`) to that address.
+At your DNS provider, create two **CNAME** records that point to that address:
+
+| Name | Used by |
+|---|---|
+| the host in `kubernetes/10-ingress.yaml` (for example `qbshop`) | the shop |
+| the host in `argocd/argocd-ingress.yaml` (for example `argocd`) | the Argo CD UI |
 
 > A root domain (`example.com` without a subdomain) usually cannot be a CNAME. Use a subdomain such as `shop.example.com`, or your provider's ALIAS/ANAME record, and remove any host you don't use from `10-ingress.yaml`.
 
@@ -364,9 +372,10 @@ When DNS works, cert-manager completes the Let's Encrypt challenge automatically
 ```bash
 nslookup <your-domain>                    # must return the load balancer
 kubectl get certificate -n qbshop         # READY: True after 1-5 minutes
+kubectl get certificate -n argocd         # READY: True after 1-5 minutes
 ```
 
-Open `https://<your-domain>`.
+Open `https://<your-domain>` for the shop and `https://argocd.<your-domain>` for Argo CD.
 
 ## Step 9 — Verify everything
 

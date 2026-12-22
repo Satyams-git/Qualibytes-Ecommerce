@@ -12,6 +12,7 @@ This repository contains the trainer's own values: Docker Hub user `satyamsri`, 
 | `kubernetes/10-ingress.yaml` | Domain names (in `tls.hosts` **and** `rules.host`) | `shop.rahul-devops.online` |
 | `kubernetes/00-cluster-issuer.yml` | Your e-mail address for Let's Encrypt | `rahul@gmail.com` |
 | `argocd/application.yaml` | `repoURL`: your fork of this repository | `https://github.com/rahul123/Qualibytes-Ecommerce.git` |
+| `argocd/argocd-ingress.yaml` | Domain for the Argo CD UI (in `tls.hosts` **and** `rules.host`) | `argocd.rahul-devops.online` |
 
 Commit and push these changes to **your fork**.
 
@@ -43,4 +44,4 @@ These files are listed in `.gitignore` because they contain secrets or personal 
 | Jenkins → pipeline job | URL of your app fork, branch `*/main` |
 | Jenkins → Credentials | `docker-hub-credentials` and `github-credentials` (your own tokens) |
 | GitHub → your fork → Settings → Webhooks | `http://<jenkins-ip>:8080/github-webhook/` |
-| Your DNS provider | CNAME record from your domain to the load balancer address |
+| Your DNS provider | Two CNAME records (shop and Argo CD) to the load balancer address |

@@ -1,0 +1,41 @@
+# Opens the Argo CD UI on its own domain with HTTPS, through the same
+# NGINX Ingress Controller and AWS load balancer as the shop.
+# cert-manager gets the certificate from Let's Encrypt (ClusterIssuer
+# "letsencrypt-prod", created by kubernetes/00-cluster-issuer.yml).
+#
+#   kubectl apply -f argocd/argocd-ingress.yaml
+#
+# DNS: add a CNAME for the host below that points to the load balancer.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd-server
+  namespace: argocd
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # TLS ends at the Ingress; the Argo CD server itself serves plain HTTP
+    # (see argocd-cmd-params-cm.yaml)
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
+    # Optional: allow only these source IPs (comma-separated CIDRs)
+    # nginx.ingress.kubernetes.io/whitelist-source-range: "203.0.113.25/32"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        # CHANGE-ME: your domain for Argo CD
+        - argocd.recruitingknights.com
+      secretName: argocd-ingress-tls
+  rules:
+    # CHANGE-ME: your domain for Argo CD
+    - host: argocd.recruitingknights.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: argocd-server
+                port:
+                  number: 80

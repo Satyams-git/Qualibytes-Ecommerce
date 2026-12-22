@@ -1,0 +1,19 @@
+# Argo CD server settings.
+#
+# The NGINX Ingress (argocd-ingress.yaml) handles HTTPS with a Let's Encrypt
+# certificate and forwards plain HTTP inside the cluster. "server.insecure"
+# tells the Argo CD server not to do its own TLS on top, otherwise the two
+# would keep redirecting to each other.
+#
+#   kubectl apply -f argocd/argocd-cmd-params-cm.yaml
+#   kubectl -n argocd rollout restart deployment argocd-server
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-cmd-params-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  server.insecure: "true"
