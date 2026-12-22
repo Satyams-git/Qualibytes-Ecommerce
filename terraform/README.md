@@ -9,7 +9,7 @@ This folder creates everything QualiBytesShop needs on AWS:
 | `ec2.tf` | Jenkins server (Ubuntu 24.04) in a public subnet, with a security group that only allows **your** IP and GitHub webhooks |
 | `install_tools.sh` | First-boot script for the Jenkins server: Java 21, Jenkins, Docker, Trivy, AWS CLI, Helm, kubectl |
 | `backend.tf` | Stores the state in S3 instead of on your laptop |
-| `variables.tf` | All inputs. Only `admin_cidr` has no default |
+| `variables.tf` | All inputs, all with defaults |
 | `outputs.tf` | Jenkins URL, SSH command, kubectl command |
 
 ## Usage
@@ -30,7 +30,7 @@ aws s3api put-public-access-block --bucket "$BUCKET" \
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 
 cp backend.hcl.example backend.hcl                # put $BUCKET in it
-cp terraform.tfvars.example terraform.tfvars      # put your IP in it
+# Optional: cp terraform.tfvars.example terraform.tfvars   (to restrict admin_cidr)
 
 # 3. Create everything (EKS takes about 15 minutes)
 terraform init -backend-config=backend.hcl
@@ -48,9 +48,7 @@ terraform output
 - **Spot instances** for the nodes are much cheaper. AWS can reclaim them at short notice, which is fine for a lab.
 - **EBS CSI driver with IRSA.** The driver gets its own IAM role, through the cluster's OIDC provider, with only the EBS permissions it needs. Without the driver, MongoDB's volume is never created and the pod stays `Pending`.
 - **`kubernetes_version`** defaults to a version in EKS *standard* support. Versions in *extended* support cost several times more per hour.
-- **The security group never uses `0.0.0.0/0` for inbound traffic.** SSH and the Jenkins UI are open to `admin_cidr` only. Port 8080 is also open to GitHub's webhook ranges.
-
-If your public IP changes (home internet, mobile hotspot), update `admin_cidr` in `terraform.tfvars` and run `terraform apply` again.
+- **Jenkins is open to everyone by default** (`admin_cidr = 0.0.0.0/0`) on SSH (22) and the UI (8080). This is convenient for a short lab, but the login page is public. For anything longer-lived, set `admin_cidr` to your own IP (`/32`) in `terraform.tfvars` and run `terraform apply`. Port 8080 also stays open to GitHub's webhook ranges, so webhooks keep working.
 
 ## Clean up
 

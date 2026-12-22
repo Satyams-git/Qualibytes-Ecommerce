@@ -30,7 +30,7 @@ These files are listed in `.gitignore` because they contain secrets or personal 
 | File | Create it from | Contents |
 |---|---|---|
 | `.env` | `.env.example` | MongoDB password and JWT secret, for local Docker Compose |
-| `terraform/terraform.tfvars` | `terraform/terraform.tfvars.example` | `admin_cidr`: your public IP with `/32` |
+| `terraform/terraform.tfvars` (optional) | `terraform/terraform.tfvars.example` | `admin_cidr`, only to restrict Jenkins to your IP |
 | `terraform/backend.hcl` | `terraform/backend.hcl.example` | Name of your S3 bucket for the Terraform state |
 | `terraform/qualibytes-key` and `.pub` | `ssh-keygen` (see README, step 2) | SSH key pair for the Jenkins server |
 

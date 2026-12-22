@@ -191,7 +191,7 @@ aws s3api put-bucket-versioning --bucket "$BUCKET" \
 echo "$BUCKET"   # copy this name
 
 cp backend.hcl.example backend.hcl              # paste the bucket name
-cp terraform.tfvars.example terraform.tfvars    # paste your IP: curl -s https://checkip.amazonaws.com
+# Optional: cp terraform.tfvars.example terraform.tfvars  (to restrict admin_cidr to your IP)
 
 terraform init -backend-config=backend.hcl
 terraform plan
@@ -256,7 +256,7 @@ In **your app fork → Settings → Webhooks → Add webhook**:
 - Content type: `application/json`
 - Events: *Just the push event*
 
-The Jenkins security group lets in only your IP and GitHub's webhook IP ranges.
+By default the Jenkins security group is open to everyone (`admin_cidr = 0.0.0.0/0`), so GitHub can always reach it. See [Security notes](#security-notes-and-known-limitations).
 
 ### 3.7 First build
 
@@ -390,7 +390,7 @@ kubectl get hpa -n qbshop                          # TARGETS shows a percentage,
 |---|---|---|
 | `docker compose up` stops with *Set MONGO_ROOT_PASSWORD in .env* | `.env` missing or incomplete | `cp .env.example .env` and fill it in |
 | Login works on Compose over `http://<ip>:3000` but you are logged out right away | Browser rejects the `Secure` cookie on plain HTTP | Keep `COOKIE_SECURE=false` in `.env` for HTTP. Kubernetes uses HTTPS and `true` |
-| Jenkins page does not load | Your IP changed, or Jenkins is still installing | Update `admin_cidr` and `terraform apply`. Check `/var/log/cloud-init-output.log` |
+| Jenkins page does not load | Jenkins is still installing, or `admin_cidr` does not include your IP | Check `/var/log/cloud-init-output.log`. If you restricted `admin_cidr`, update it and `terraform apply` |
 | `permission denied ... docker.sock` in Jenkins | Jenkins was not restarted after joining the `docker` group | `sudo systemctl restart jenkins` |
 | Webhook shows a red ✗ in GitHub | Wrong URL, or Jenkins not reachable | URL must end in `/github-webhook/`. Check the security group |
 | Build fails at *Update Kubernetes Manifests* with 403 | GitHub token cannot write to the repo | Token needs *Contents: Read and write* on your fork |
@@ -430,7 +430,7 @@ Finally, delete the S3 state bucket if you are completely done, and check the AW
 - Prices and totals are always calculated on the server from the database.
 - Admin-only API routes check the user's role. Redirects after login only go to paths on the same site.
 - Containers run as a non-root user. MongoDB requires a password and is not exposed outside the cluster.
-- Worker nodes are in private subnets. SSH and the Jenkins UI are open to your IP only.
+- Worker nodes are in private subnets.
 - Every image is scanned by Trivy before it is pushed.
 
 **Known limitations, good topics for an extension task**
@@ -442,4 +442,5 @@ Finally, delete the S3 state bucket if you are completely done, and check the AW
 | Secrets are created by a script | The values exist only in the cluster, and nothing records who changed them | External Secrets Operator with AWS Secrets Manager, or Sealed Secrets |
 | MongoDB is a single pod using the root user | No high availability, and too many privileges for the app | A MongoDB replica set or a managed database, and a dedicated app user with `readWrite` on one database |
 | Spot nodes and one NAT gateway | Cheaper, but less resilient | On-demand nodes and one NAT gateway per AZ for production |
+| Jenkins SSH and UI are open to everyone (`admin_cidr = 0.0.0.0/0`) | Anyone can reach the Jenkins login page and try passwords | Set `admin_cidr` to your IP (`/32`), or put Jenkins behind a VPN |
 | No monitoring yet | You cannot see errors or load | kube-prometheus-stack (Prometheus + Grafana) and a log stack such as Loki |

@@ -28,15 +28,18 @@ variable "kubernetes_version" {
 
 variable "admin_cidr" {
   description = <<-EOT
-    Your own public IP in CIDR form, for example "203.0.113.25/32".
-    Only this address can SSH to the Jenkins server or open the Jenkins UI.
-    Find your IP with: curl -s https://checkip.amazonaws.com
+    Who can reach the Jenkins server on SSH (22) and the Jenkins UI (8080).
+    The default, 0.0.0.0/0, means anyone on the internet: convenient for a
+    short lab, but the Jenkins login page is then public. To lock it down,
+    set your own public IP, for example "203.0.113.25/32"
+    (find it with: curl -s https://checkip.amazonaws.com).
   EOT
   type        = string
+  default     = "0.0.0.0/0"
 
   validation {
-    condition     = can(cidrhost(var.admin_cidr, 0)) && var.admin_cidr != "0.0.0.0/0"
-    error_message = "admin_cidr must be a valid CIDR (e.g. 203.0.113.25/32) and must not be 0.0.0.0/0."
+    condition     = can(cidrhost(var.admin_cidr, 0))
+    error_message = "admin_cidr must be a valid CIDR, for example 0.0.0.0/0 or 203.0.113.25/32."
   }
 }
 

@@ -29,8 +29,8 @@ resource "aws_security_group" "jenkins" {
   }
 }
 
-# SSH only from your own IP. Opening port 22 to 0.0.0.0/0 invites
-# constant brute-force login attempts from bots.
+# SSH and the Jenkins UI are open to var.admin_cidr: everyone (0.0.0.0/0) by
+# default for the lab. Set admin_cidr to your own IP to lock them down.
 resource "aws_vpc_security_group_ingress_rule" "ssh_admin" {
   security_group_id = aws_security_group.jenkins.id
   description       = "SSH from admin"

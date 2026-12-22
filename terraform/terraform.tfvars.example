@@ -2,11 +2,11 @@
 #   cp terraform.tfvars.example terraform.tfvars
 # terraform.tfvars is in .gitignore.
 
-# REQUIRED - your public IP followed by /32
-# Find it with: curl -s https://checkip.amazonaws.com
-admin_cidr = "CHANGE-ME/32"
+# All values are optional - defaults are shown.
 
-# Optional - defaults are shown
+# Who can reach Jenkins SSH (22) and UI (8080). Default: anyone.
+# To lock it down, use your public IP: curl -s https://checkip.amazonaws.com
+# admin_cidr         = "0.0.0.0/0"
 # aws_region         = "ap-south-1"
 # environment        = "dev"
 # kubernetes_version = "1.35"
