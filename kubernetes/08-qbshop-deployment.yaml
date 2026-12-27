@@ -21,7 +21,7 @@ spec:
         - name: qbs-app
           # CHANGE-ME: your Docker Hub username.
           # Jenkins replaces the tag after every successful build.
-          image: satyamsri/qbshop-app:3
+          image: satyamsri/qbshop-app:5
           imagePullPolicy: Always
           ports:
             - containerPort: 3000
