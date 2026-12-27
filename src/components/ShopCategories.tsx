@@ -287,7 +287,7 @@ const ShopCategories = () => {
                 className="hover:underline text-primary"
                 href={"shops/grocery"}
               >
-                Shop Now
+                Shop Now Today
               </Link>
             </div>
           </div>

@@ -13,7 +13,7 @@ variable "environment" {
 variable "cluster_name" {
   description = "Name of the EKS cluster (also used for the VPC)"
   type        = string
-  default     = "qualibytes-eks-cluster"
+  default     = "qualibytes-eks-cluster-1"
 }
 
 variable "kubernetes_version" {
