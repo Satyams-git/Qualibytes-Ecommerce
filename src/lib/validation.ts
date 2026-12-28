@@ -52,3 +52,39 @@ export function safeRedirectPath(target: string | null | undefined): string {
 export function isValidQuantity(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 100;
 }
+
+/**
+ * Build the MongoDB price filter from the minPrice / maxPrice query values.
+ *
+ * Empty or invalid values are ignored. Returns null when there is nothing
+ * to filter, so that `?minPrice=&maxPrice=` (sent by the shop pages when no
+ * price is selected) shows all products instead of none.
+ */
+export function buildPriceFilter(
+  minParam: string | null,
+  maxParam: string | null
+): { $gte?: number; $lte?: number } | null {
+  const min = Number.parseFloat(minParam ?? "");
+  const max = Number.parseFloat(maxParam ?? "");
+  const filter: { $gte?: number; $lte?: number } = {};
+  if (Number.isFinite(min)) filter.$gte = min;
+  if (Number.isFinite(max)) filter.$lte = max;
+  return Object.keys(filter).length > 0 ? filter : null;
+}
+
+/**
+ * Read the sort order from the query string. Accepts both
+ * `?sort=price:desc` and `?sort=price&order=desc` (sent by the sort menu).
+ * Unknown fields fall back to newest first.
+ */
+export function parseSort(
+  sortParam: string | null,
+  orderParam: string | null,
+  allowedFields: string[]
+): Record<string, 1 | -1> {
+  if (!sortParam) return { createdAt: -1 };
+  const [field, inlineOrder] = sortParam.split(":");
+  if (!allowedFields.includes(field)) return { createdAt: -1 };
+  const order = inlineOrder || orderParam;
+  return { [field]: order === "desc" ? -1 : 1 };
+}

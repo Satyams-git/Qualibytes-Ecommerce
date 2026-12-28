@@ -48,7 +48,9 @@ const FeaturedProducts = ({ featured }: FeaturedParams) => {
         const activeShop = featured || "gadgets";
         const res = await fetch(`/api/products/featured?category=${activeShop}`);
         const data = await res.json();
-        setProducts(data || []);
+        // On an error the API returns { error: "..." }, not a list.
+        // Show no products instead of crashing the page.
+        setProducts(res.ok && Array.isArray(data) ? data : []);
       } catch (error) {
         console.error("Error fetching products:", error);
       } finally {

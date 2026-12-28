@@ -50,11 +50,8 @@ const SelectedFilters = () => {
           return (
             <li key={i}>
               <Link
-                href={
-                  splitPaths[i - 1] === ""
-                    ? `/${path}`
-                    : `/${splitPaths[i - 1]}/${path}`
-                }
+                // Full path up to this part, e.g. /shops/gadgets/mobiles
+                href={splitPaths.slice(0, i + 1).join("/")}
               >
                 <span>/</span>
                 <span className="pl-2 hover:underline">{path}</span>

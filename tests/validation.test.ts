@@ -1,8 +1,10 @@
 import {
+  buildPriceFilter,
   escapeRegex,
   isValidQuantity,
   MAX_PAGE_SIZE,
   parsePagination,
+  parseSort,
   safeRedirectPath,
 } from '@/lib/validation';
 
@@ -61,4 +63,42 @@ describe('safeRedirectPath', () => {
 describe('isValidQuantity', () => {
   it.each([1, 5, 100])('accepts %p', (q) => expect(isValidQuantity(q)).toBe(true));
   it.each([0, -1, 1.5, 101, '2', null])('rejects %p', (q) => expect(isValidQuantity(q)).toBe(false));
+});
+
+describe('buildPriceFilter', () => {
+  it('returns null when both values are empty, so all products are shown', () => {
+    expect(buildPriceFilter('', '')).toBeNull();
+    expect(buildPriceFilter(null, null)).toBeNull();
+  });
+
+  it('ignores values that are not numbers', () => {
+    expect(buildPriceFilter('abc', '')).toBeNull();
+  });
+
+  it('builds a minimum, a maximum or a range', () => {
+    expect(buildPriceFilter('25', '')).toEqual({ $gte: 25 });
+    expect(buildPriceFilter('', '50')).toEqual({ $lte: 50 });
+    expect(buildPriceFilter('25', '50')).toEqual({ $gte: 25, $lte: 50 });
+  });
+});
+
+describe('parseSort', () => {
+  const fields = ['price', 'title'];
+
+  it('defaults to newest first', () => {
+    expect(parseSort(null, null, fields)).toEqual({ createdAt: -1 });
+  });
+
+  it('accepts "field:order"', () => {
+    expect(parseSort('price:desc', null, fields)).toEqual({ price: -1 });
+  });
+
+  it('accepts a separate order parameter, as the sort menu sends it', () => {
+    expect(parseSort('title', 'asc', fields)).toEqual({ title: 1 });
+    expect(parseSort('price', 'desc', fields)).toEqual({ price: -1 });
+  });
+
+  it('ignores fields that are not allowed', () => {
+    expect(parseSort('password', 'asc', fields)).toEqual({ createdAt: -1 });
+  });
 });

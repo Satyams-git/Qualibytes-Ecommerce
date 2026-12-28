@@ -18,6 +18,9 @@ const productSchema = new mongoose.Schema({
   price: { type: Number, required: true },
   oldPrice: Number,
   categories: [String],
+  // Books only. Mongoose drops every field that is not in the schema,
+  // so without this line the authors never reach the database.
+  authors: [String],
   image: [String],
   rating: { type: Number, default: 0 },
   amount: { type: Number, required: true },

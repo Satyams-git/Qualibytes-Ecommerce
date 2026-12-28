@@ -135,7 +135,7 @@ const medicines = [
   {
     title: "First Aid",
     img: "/shopCategories/firstaid.jpg",
-    link: "/shops/medicine/first-aid",
+    link: "/shops/medicine/first-aid-kit",
   },
 ];
 

@@ -12,12 +12,21 @@ const RelatedProducts = async ({
   category,
   shop_category,
 }: RelatedProductsProps) => {
-  const res = await fetchData.get(`/products/${shop_category}/${category}`, {
-    limit: "5",
-  });
-
-  const products: AllProduct[] = res.data.products || [];
-  const settings = layoutSettings?.[shop_category];
+  let products: AllProduct[] = [];
+  try {
+    const res = await fetchData.get("/products", {
+      shop_category,
+      categories: category,
+      limit: "5",
+    });
+    products = res.data?.products || [];
+  } catch (error) {
+    // "You may also like" is optional: never break the product page for it
+    console.error("Related products could not be loaded");
+  }
+  const settings = layoutSettings?.[shop_category] || {
+    productCardVariants: "style-1",
+  };
 
   return (
     <>

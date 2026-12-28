@@ -27,7 +27,7 @@ const BookCard = ({
           <h3 className="line-clamp-1">{title}</h3>
           <p className="text-muted-foreground mt-1">
             By{" "}
-            {authors.map((author, index) => (
+            {(authors ?? []).map((author, index) => (
               <span key={author}>
                 {index > 0 && index === authors.length - 1 && (
                   <span> and </span>

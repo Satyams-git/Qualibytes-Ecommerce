@@ -2,7 +2,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import dbConnect from '@/lib/db';
 import Product from '@/lib/models/product';
 import { requireAuth } from '@/lib/auth/utils';
-import { escapeRegex, parsePagination } from '@/lib/validation';
+import { buildPriceFilter, escapeRegex, parsePagination, parseSort } from '@/lib/validation';
 
 // Only these fields may be used for sorting
 const SORTABLE_FIELDS = ['createdAt', 'price', 'rating', 'title', 'sales'];
@@ -16,7 +16,10 @@ export async function GET(request: NextRequest) {
     
     // Search by title or description
     // The search text is escaped so it is matched literally (prevents ReDoS)
-    const search = searchParams.get('search')?.trim().slice(0, 100);
+    // The shop pages send the search text as "q"
+    const search = (searchParams.get('search') ?? searchParams.get('q'))
+      ?.trim()
+      .slice(0, 100);
     if (search) {
       const searchRegex = new RegExp(escapeRegex(search), 'i');
       query.$or = [
@@ -36,13 +39,13 @@ export async function GET(request: NextRequest) {
       query.categories = { $in: categories };
     }
 
-    // Filter by price range
-    if (searchParams.has('minPrice') || searchParams.has('maxPrice')) {
-      query.price = {};
-      const minPrice = parseFloat(searchParams.get('minPrice') ?? '');
-      const maxPrice = parseFloat(searchParams.get('maxPrice') ?? '');
-      if (!Number.isNaN(minPrice)) query.price.$gte = minPrice;
-      if (!Number.isNaN(maxPrice)) query.price.$lte = maxPrice;
+    // Filter by price range (empty values mean "no filter")
+    const priceFilter = buildPriceFilter(
+      searchParams.get('minPrice'),
+      searchParams.get('maxPrice')
+    );
+    if (priceFilter) {
+      query.price = priceFilter;
     }
 
     // Pagination
@@ -52,13 +55,11 @@ export async function GET(request: NextRequest) {
     );
 
     // Sorting
-    let sort: any = { createdAt: -1 };
-    if (searchParams.has('sort')) {
-      const [field, order] = (searchParams.get('sort') as string).split(':');
-      if (SORTABLE_FIELDS.includes(field)) {
-        sort = { [field]: order === 'desc' ? -1 : 1 };
-      }
-    }
+    const sort = parseSort(
+      searchParams.get('sort'),
+      searchParams.get('order'),
+      SORTABLE_FIELDS
+    );
 
     const products = await Product.find(query)
       .sort(sort)
@@ -69,6 +70,8 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       products,
+      // The shop pages read the total from here for the page numbers
+      total,
       pagination: {
         total,
         page,
