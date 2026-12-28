@@ -1,0 +1,21 @@
+# Our own monitoring resources. Argo CD builds this folder with Kustomize
+# as the second source of monitoring/monitoring-app.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+resources:
+  - alert-rules.yaml
+
+# Grafana's dashboard sidecar loads every ConfigMap that has the label
+# grafana_dashboard: "1". The dashboard JSON is the official one from the
+# ingress-nginx project (deploy/grafana/dashboards/nginx.json, Apache 2.0).
+configMapGenerator:
+  - name: grafana-dashboard-nginx-ingress
+    files:
+      - dashboards/nginx-ingress.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

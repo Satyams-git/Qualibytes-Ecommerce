@@ -1,0 +1,132 @@
+# =============================================================
+# Monitoring stack, deployed by Argo CD (GitOps)
+#
+# Two sources in one Application:
+#   1. The kube-prometheus-stack Helm chart: Prometheus, Grafana,
+#      Alertmanager, node-exporter, kube-state-metrics and the
+#      Prometheus Operator. Settings are in "valuesObject" below.
+#   2. This repository's monitoring/k8s folder: our own alert rules
+#      and the NGINX Ingress Grafana dashboard.
+#
+# Before you apply this file:
+#   - cert-manager and ingress-nginx are installed (README step 5)
+#   - the Grafana admin Secret exists: ./scripts/create-grafana-secret.sh
+#
+#   kubectl apply -f monitoring/monitoring-app.yaml
+# =============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: default
+
+  sources:
+    # 1. kube-prometheus-stack, pinned to a chart version
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 96.11.1
+      helm:
+        releaseName: monitoring
+        valuesObject:
+          # EKS manages the control plane, so these components cannot be
+          # scraped. Disabling them avoids permanent "target down" alerts.
+          kubeControllerManager:
+            enabled: false
+          kubeScheduler:
+            enabled: false
+          kubeEtcd:
+            enabled: false
+          kubeProxy:
+            enabled: false
+
+          # The operator's admission webhook needs a certificate that is
+          # patched in after install. Argo CD would keep reverting that
+          # patch, so the webhook is switched off. Prometheus still reports
+          # any rule it cannot load.
+          prometheusOperator:
+            admissionWebhooks:
+              enabled: false
+            tls:
+              enabled: false
+
+          prometheus:
+            prometheusSpec:
+              # Pick up ServiceMonitors, PodMonitors and rules from every
+              # namespace, not only the ones created by this chart
+              serviceMonitorSelectorNilUsesHelmValues: false
+              podMonitorSelectorNilUsesHelmValues: false
+              ruleSelectorNilUsesHelmValues: false
+              retention: 7d
+              resources:
+                requests:
+                  cpu: 200m
+                  memory: 512Mi
+                limits:
+                  memory: 2Gi
+              # Metrics survive a pod restart (an EBS volume, like MongoDB)
+              storageSpec:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: gp2
+                    accessModes: ["ReadWriteOnce"]
+                    resources:
+                      requests:
+                        storage: 10Gi
+
+          alertmanager:
+            alertmanagerSpec:
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+
+          grafana:
+            # Admin user and password come from a Secret that is created by
+            # scripts/create-grafana-secret.sh, never from Git
+            admin:
+              existingSecret: grafana-admin
+              userKey: admin-user
+              passwordKey: admin-password
+            # Grafana UI over HTTPS on its own domain, like the shop and Argo CD
+            ingress:
+              enabled: true
+              ingressClassName: nginx
+              annotations:
+                cert-manager.io/cluster-issuer: "letsencrypt-prod"
+                nginx.ingress.kubernetes.io/ssl-redirect: "true"
+                nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+              hosts:
+                - grafana.recruitingknights.com            # CHANGE-ME
+              tls:
+                - secretName: grafana-tls
+                  hosts:
+                    - grafana.recruitingknights.com        # CHANGE-ME
+
+    # 2. Our alert rules and dashboards, from this repository
+    - repoURL: https://github.com/Satyams-git/Qualibytes-Ecommerce.git   # CHANGE-ME
+      targetRevision: main
+      path: monitoring/k8s
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The chart's CRDs are larger than the limit of a normal
+      # (client-side) apply
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

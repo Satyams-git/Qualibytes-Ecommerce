@@ -1,0 +1,88 @@
+# =============================================================
+# Alert rules for QualiBytesShop
+#
+# kube-prometheus-stack already ships many general rules (nodes,
+# Kubernetes components, CrashLoopBackOff, ...). These rules are
+# specific to this application.
+#
+# See them firing in Grafana: Alerting -> Alert rules (data source
+# "Prometheus"), or in Grafana: Alerting -> Alert groups (Alertmanager).
+# =============================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: qbshop-alerts
+  annotations:
+    # The PrometheusRule CRD is installed by the same Argo CD sync
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  groups:
+    - name: qbshop.availability
+      rules:
+        - alert: QbshopAppDown
+          expr: sum(kube_deployment_status_replicas_available{namespace="qbshop", deployment="qbshop"}) < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No QualiBytesShop app pod is available"
+            description: "The qbshop Deployment has had 0 available pods for 2 minutes. The website is down."
+
+        - alert: MongoDBDown
+          expr: sum(kube_statefulset_status_replicas_ready{namespace="qbshop", statefulset="mongodb"}) < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "MongoDB is not ready"
+            description: "The mongodb StatefulSet has had 0 ready pods for 2 minutes. Logins and orders fail."
+
+        - alert: QbshopPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="qbshop"}[15m]) > 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} keeps restarting"
+            description: "Container {{ $labels.container }} restarted more than 3 times in 15 minutes. Check: kubectl logs -n qbshop {{ $labels.pod }} --previous"
+
+    - name: qbshop.traffic
+      rules:
+        # Needs the NGINX Ingress metrics (monitoring/ingress-nginx-metrics.yaml)
+        - alert: QbshopHighErrorRate
+          expr: |
+            sum(rate(nginx_ingress_controller_requests{ingress="qbshop-ingress", status=~"5.."}[5m]))
+              /
+            sum(rate(nginx_ingress_controller_requests{ingress="qbshop-ingress"}[5m]))
+              > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "More than 5% of shop requests fail with 5xx"
+            description: "{{ $value | humanizePercentage }} of requests to the shop returned a 5xx error in the last 5 minutes."
+
+        - alert: QbshopSlowResponses
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{ingress="qbshop-ingress"}[5m]))
+            ) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The shop is slow"
+            description: "95% of requests take up to {{ $value | humanizeDuration }}. The target is less than 1 second."
+
+    - name: qbshop.nodes
+      rules:
+        - alert: NodeDiskAlmostFull
+          expr: |
+            (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!="rootfs"}
+                 / node_filesystem_size_bytes{mountpoint="/", fstype!="rootfs"}) > 0.85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Disk on node {{ $labels.instance }} is more than 85% full"
+            description: "Root disk usage is {{ $value | humanizePercentage }}. Old container images may need cleaning, or the node disk is too small."

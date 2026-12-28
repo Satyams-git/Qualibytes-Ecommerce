@@ -1,0 +1,16 @@
+# =============================================================
+# Extra Helm values for ingress-nginx: expose request metrics to
+# Prometheus (requests per second, 5xx errors, response times).
+#
+# Apply them AFTER the monitoring stack is running, because the
+# ServiceMonitor resource needs the CRD from kube-prometheus-stack:
+#
+#   helm upgrade ingress-nginx ingress-nginx/ingress-nginx \
+#     --namespace ingress-nginx --reuse-values \
+#     -f monitoring/ingress-nginx-metrics.yaml
+# =============================================================
+controller:
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true

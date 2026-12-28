@@ -15,6 +15,7 @@ QualiBytesShop is a full-stack e-commerce app (Next.js 14, TypeScript, MongoDB).
 | Ingress and TLS | NGINX Ingress Controller, cert-manager, Let's Encrypt | `kubernetes/10-ingress.yaml`, `kubernetes/00-cluster-issuer.yml` |
 | GitOps / Continuous Delivery | Argo CD | `argocd/` |
 | Package management | Helm (cluster add-ons) | Step 5 below |
+| Monitoring and alerting | Prometheus, Grafana, Alertmanager (kube-prometheus-stack) | `monitoring/` |
 
 ---
 
@@ -33,9 +34,10 @@ QualiBytesShop is a full-stack e-commerce app (Next.js 14, TypeScript, MongoDB).
 11. [Step 7 — Deploy with Argo CD (CD)](#step-7--deploy-with-argo-cd-cd)
 12. [Step 8 — DNS and HTTPS](#step-8--dns-and-https)
 13. [Step 9 — Verify everything](#step-9--verify-everything)
-14. [Troubleshooting](#troubleshooting)
-15. [Teardown](#teardown-do-not-skip-this)
-16. [Security notes and known limitations](#security-notes-and-known-limitations)
+14. [Step 10 — Monitoring with Prometheus and Grafana](#step-10--monitoring-with-prometheus-and-grafana)
+15. [Troubleshooting](#troubleshooting)
+16. [Teardown](#teardown-do-not-skip-this)
+17. [Security notes and known limitations](#security-notes-and-known-limitations)
 
 ---
 
@@ -60,6 +62,8 @@ flowchart LR
       argo --> job[Migration Job]
       ing[NGINX Ingress<br/>+ cert-manager TLS] --> app
       app --> mongo
+      prom[Prometheus + Grafana<br/>+ Alertmanager] -. scrapes .-> ing
+      prom -. scrapes .-> app
     end
 
     argo -- watches --> gh
@@ -88,14 +92,16 @@ The app itself has three tiers: the Next.js pages (presentation), the Next.js AP
 ├── scripts/
 │   ├── migrate-data.ts           # Loads .db/db.json into MongoDB
 │   ├── Dockerfile.migration      # Image for the migration Job
-│   └── create-k8s-secrets.sh     # Creates the Kubernetes Secret (Step 6)
+│   ├── create-k8s-secrets.sh     # Creates the Kubernetes Secret (Step 6)
+│   └── create-grafana-secret.sh  # Creates the Grafana admin Secret (Step 10)
 ├── .db/db.json             # Product catalogue (seed data)
 ├── Dockerfile              # App image (multi-stage, non-root)
 ├── docker-compose.yml      # Local environment
 ├── .env.example            # Template for your local .env
 ├── Jenkinsfile             # CI pipeline
 ├── kubernetes/             # Manifests that Argo CD deploys
-├── argocd/                # Argo CD Application, UI Ingress and server settings
+├── argocd/                 # Argo CD Application, UI Ingress and server settings
+├── monitoring/             # Prometheus, Grafana, alert rules (Step 10)
 ├── terraform/              # AWS infrastructure (see terraform/README.md)
 └── CHANGE-ME.md            # Every value you must replace with your own
 ```
@@ -393,6 +399,68 @@ kubectl get hpa -n qbshop                          # TARGETS shows a percentage,
 
 **Try the full GitOps loop:** change some text in `src/`, commit and push. Watch Jenkins build, push the image and commit the new tag. Then watch Argo CD roll out the new pods, with no `kubectl` from you.
 
+## Step 10 — Monitoring with Prometheus and Grafana
+
+Health probes and `kubectl top` only show the current state. This step adds history, dashboards and alerts, deployed the GitOps way through Argo CD.
+
+| Layer | What you get | Where |
+|---|---|---|
+| 1. kube-prometheus-stack | Prometheus (collects and stores metrics), Grafana (dashboards), Alertmanager (alerts), node-exporter (node CPU, memory, disk), kube-state-metrics (state of pods and deployments) | `monitoring/monitoring-app.yaml` |
+| 2. Shop traffic metrics | Requests per second, 5xx errors and response times from the NGINX Ingress, without changing the app | `monitoring/ingress-nginx-metrics.yaml`, `monitoring/k8s/dashboards/` |
+| 3. Grafana over HTTPS | `https://grafana.<your-domain>` with a Let's Encrypt certificate | Grafana Ingress in `monitoring/monitoring-app.yaml` |
+| 4. Alert rules | App down, MongoDB down, pods restarting, 5xx error rate, slow responses, node disk full | `monitoring/k8s/alert-rules.yaml` |
+
+```bash
+# 1. Grafana admin password (random, stored only in the cluster)
+./scripts/create-grafana-secret.sh
+
+# 2. Deploy the stack with Argo CD
+kubectl apply -f monitoring/monitoring-app.yaml
+kubectl get applications -n argocd          # monitoring: Synced, Healthy (3-5 minutes)
+kubectl get pods -n monitoring
+
+# 3. NGINX Ingress metrics (needs the ServiceMonitor CRD from step 2)
+helm upgrade ingress-nginx ingress-nginx/ingress-nginx \
+  --namespace ingress-nginx --reuse-values \
+  -f monitoring/ingress-nginx-metrics.yaml
+```
+
+At your DNS provider, add a third **CNAME** record, `grafana`, pointing to the same load balancer as in Step 8. Then:
+
+```bash
+kubectl get certificate -n monitoring       # grafana-tls: READY True
+```
+
+Open `https://grafana.<your-domain>` and log in as `admin` with the password the script printed. To read it again:
+
+```bash
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+**What to look at in Grafana**
+
+- **Dashboards → Kubernetes / Compute Resources / Namespace (Pods)**, namespace `qbshop`: CPU and memory of every pod. Run the load test from the HPA demo and watch the graph rise.
+- **Dashboards → NGINX Ingress controller**: requests per second, success rate and latency for `qbshop-ingress`.
+- **Dashboards → Node Exporter / Nodes**: CPU, memory and disk of each worker node.
+- **Alerting → Alert rules**: the rules from `monitoring/k8s/alert-rules.yaml` and their state (Normal, Pending, Firing).
+
+**Test an alert.** Argo CD's `selfHeal` would undo a manual change within seconds, so pause it first:
+
+```bash
+# Pause automatic sync for the app, then take the app down
+kubectl patch application qbshop -n argocd --type merge -p '{"spec":{"syncPolicy":null}}'
+kubectl scale deployment qbshop -n qbshop --replicas=0
+```
+
+After about 2 minutes, `QbshopAppDown` goes from *Pending* to *Firing* in **Alerting → Alert rules**. Then restore everything from Git:
+
+```bash
+kubectl apply -f argocd/application.yaml     # automatic sync and selfHeal are back
+kubectl get pods -n qbshop -w                # two pods again, the alert resolves
+```
+
+> Prometheus and Alertmanager have no Ingress on purpose: they have no login of their own. Grafana, which has a login, is the only UI that is exposed. To send alerts to Slack or e-mail, add a receiver to the Alertmanager configuration (`alertmanager.config` in the chart values) and keep the webhook URL in a Secret.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
@@ -410,6 +478,10 @@ kubectl get hpa -n qbshop                          # TARGETS shows a percentage,
 | Argo CD: *no matches for kind ClusterIssuer* | cert-manager not installed | Step 5 |
 | Certificate stays `READY: False` | DNS not pointing to the load balancer yet | `kubectl describe challenge -n qbshop`. Wait for DNS, then check again |
 | HPA shows `<unknown>` | metrics-server missing | Step 5 |
+| Argo CD app `monitoring` stays *OutOfSync* or *Degraded* | First sync is still installing CRDs, or a pod cannot start | Wait 3-5 minutes (it retries). Then `kubectl get pods -n monitoring` and `kubectl describe` the pod that is not Running |
+| Grafana pod in `CreateContainerConfigError` | Admin Secret missing | `./scripts/create-grafana-secret.sh` |
+| `helm upgrade ingress-nginx` fails with *no matches for kind ServiceMonitor* | Monitoring stack not installed yet | Do step 2 of Step 10 first |
+| NGINX dashboard is empty | Ingress metrics not enabled, or no traffic yet | Step 10, step 3. Then open the shop a few times |
 
 ## Teardown (do not skip this)
 
@@ -420,10 +492,14 @@ Delete things in this order. The load balancer was created by Kubernetes, not Te
 kubectl delete -f argocd/application.yaml
 kubectl delete namespace qbshop            # also deletes the MongoDB EBS volume claim
 
-# 2. Delete the load balancer (wait until this command returns)
+# 2. Delete the monitoring stack (also deletes the Prometheus EBS volume claim)
+kubectl delete -f monitoring/monitoring-app.yaml
+kubectl delete namespace monitoring
+
+# 3. Delete the load balancer (wait until this command returns)
 helm uninstall ingress-nginx -n ingress-nginx
 
-# 3. Delete the infrastructure (about 15 minutes)
+# 4. Delete the infrastructure (about 15 minutes)
 cd terraform
 terraform destroy
 ```
@@ -452,4 +528,6 @@ Finally, delete the S3 state bucket if you are completely done, and check the AW
 | MongoDB is a single pod using the root user | No high availability, and too many privileges for the app | A MongoDB replica set or a managed database, and a dedicated app user with `readWrite` on one database |
 | Spot nodes and one NAT gateway | Cheaper, but less resilient | On-demand nodes and one NAT gateway per AZ for production |
 | Jenkins SSH and UI are open to everyone (`admin_cidr = 0.0.0.0/0`) | Anyone can reach the Jenkins login page and try passwords | Set `admin_cidr` to your IP (`/32`), or put Jenkins behind a VPN |
-| No monitoring yet | You cannot see errors or load | kube-prometheus-stack (Prometheus + Grafana) and a log stack such as Loki |
+| Alerts are only shown in Grafana | Nobody is notified at night | Add a Slack or e-mail receiver to Alertmanager |
+| No central logging | Logs of a deleted pod are lost | A log stack such as Grafana Loki, shown in the same Grafana |
+| The app has no metrics endpoint of its own | Only traffic seen by NGINX is measured | Add `prom-client` to the app and a ServiceMonitor for `/api/metrics` |
