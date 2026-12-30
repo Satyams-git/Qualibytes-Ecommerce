@@ -5,7 +5,9 @@
 //   -> Trivy scan -> push to Docker Hub -> update image tags in Git
 //
 // Deployment is done by Argo CD (GitOps): this pipeline only commits the
-// new image tags to kubernetes/, and Argo CD applies them to the cluster.
+// new image tags to kubernetes/overlays/dev, and Argo CD deploys them to
+// the DEV namespace. Prod is updated later by a promotion pull request
+// (scripts/promote-to-prod.sh), never directly by this pipeline.
 //
 // Shared library: your fork of jenkins-shared-library (see README, step 3.4).
 // It is pinned to a release tag, so a change on the library's main
@@ -147,7 +149,8 @@ pipeline {
                 update_k8s_manifests(
                     imageTag: env.DOCKER_IMAGE_TAG,
                     images: [env.DOCKER_IMAGE_NAME, env.DOCKER_MIGRATION_IMAGE_NAME],
-                    manifestsPath: 'kubernetes',
+                    // Only the dev environment is updated automatically
+                    manifestsPath: 'kubernetes/overlays/dev',
                     branch: env.MANIFEST_BRANCH,
                     gitCredentials: 'github-credentials',
                     gitUserName: 'Jenkins CI',

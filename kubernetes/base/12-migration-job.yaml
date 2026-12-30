@@ -7,7 +7,6 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: db-migration
-  namespace: qbshop
   annotations:
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
@@ -23,9 +22,9 @@ spec:
         runAsUser: 1000
       containers:
         - name: qbs-migration
-          # CHANGE-ME: your Docker Hub username.
-          # Jenkins replaces the tag after every successful build.
-          image: satyamsri/qbshop-migration:3
+          # CHANGE-ME: your Docker Hub username (also in overlays/*/image-tags.yaml).
+          # The tag is set per environment in overlays/<env>/image-tags.yaml
+          image: satyamsri/qbshop-migration
           imagePullPolicy: Always
           env:
             - name: MONGODB_URI

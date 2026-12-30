@@ -1,28 +1,39 @@
 # 🛍️ QualiBytesShop — End-to-End DevOps Project
 
-QualiBytesShop is an online shop (Next.js, TypeScript, MongoDB). In this project you take it **from source code to a live HTTPS website on AWS**, step by step, using the DevOps tools from the course.
+QualiBytesShop is an online shop (Next.js, TypeScript, MongoDB). In this project you take it **from source code to a live HTTPS website on AWS**, step by step, and you run it the way a company runs production.
 
 When you finish, you will have:
 
-- the shop running on a Kubernetes cluster (AWS EKS) at `https://<your-domain>`
-- a Jenkins pipeline that tests, builds, scans and publishes the app on every `git push`
-- Argo CD that deploys every new version for you
-- Grafana dashboards and alerts that show you the health of the shop
+- the shop running on a Kubernetes cluster (AWS EKS) in **two environments**: `dev` and `prod`, each with its own domain, database and passwords
+- **pull request checks** and **branch protection**: nothing reaches `main` without passing tests
+- a Jenkins pipeline that tests, builds, scans and publishes the app on every merge, and deploys it to **dev** by itself
+- a **promotion** step that moves a tested version from dev to prod through a reviewed pull request
+- Argo CD that deploys every change from Git (GitOps)
+- passwords stored in **AWS Secrets Manager**, never in Git
+- **nightly MongoDB backups** to S3, and a tested restore
+- Grafana dashboards, **alerts in Slack** and **searchable logs** (Loki)
+- a **load test** that shows the autoscaler adding pods
 
 | Topic | Tool | Where in this repository |
 |---|---|---|
 | Containers | Docker (multi-stage build) | `Dockerfile`, `scripts/Dockerfile.migration` |
 | Local environment | Docker Compose | `docker-compose.yml` |
 | Infrastructure as Code | Terraform | `terraform/` |
-| Cloud | AWS (VPC, EKS, EC2, IAM, S3) | `terraform/` |
+| Cloud | AWS (VPC, EKS, EC2, IAM, S3, Secrets Manager) | `terraform/` |
+| Pull request checks | GitHub Actions + branch protection | `.github/workflows/pr-checks.yml` |
 | Continuous Integration (CI) | Jenkins + shared library | `Jenkinsfile`, [jenkins-shared-library](https://github.com/Satyams-git/jenkins-shared-library) |
 | Testing | Jest unit tests | `tests/` |
 | Security scanning | Trivy | `Jenkinsfile` (Security Scan stage) |
-| Kubernetes | StatefulSet, Deployment, Job, Service, HPA, probes | `kubernetes/` |
-| HTTPS | NGINX Ingress, cert-manager, Let's Encrypt | `kubernetes/10-ingress.yaml`, `kubernetes/00-cluster-issuer.yml` |
+| Kubernetes | StatefulSet, Deployment, Job, CronJob, Service, HPA, probes | `kubernetes/base/` |
+| Environments | Kustomize overlays (dev, prod) | `kubernetes/overlays/` |
+| HTTPS | NGINX Ingress, cert-manager, Let's Encrypt | `kubernetes/base/10-ingress.yaml`, `kubernetes/cluster/cluster-issuer.yaml` |
 | Continuous Delivery (CD) / GitOps | Argo CD | `argocd/` |
-| Package manager for Kubernetes | Helm | Step 5 |
-| Monitoring and alerts | Prometheus, Grafana, Alertmanager | `monitoring/` |
+| Secrets | External Secrets Operator + AWS Secrets Manager | `kubernetes/base/05-external-secret.yaml`, `scripts/create-aws-secrets.sh` |
+| Backups | CronJob + S3 | `kubernetes/base/13-mongodb-backup.yaml`, `scripts/restore-mongodb.sh` |
+| Package manager for Kubernetes | Helm | Steps 5 and 6 |
+| Monitoring and alerts | Prometheus, Grafana, Alertmanager → Slack | `monitoring/` |
+| Logs | Grafana Loki + Grafana Alloy | `logging/` |
+| Load testing | k6 | `loadtest/` |
 
 ---
 
@@ -36,17 +47,21 @@ When you finish, you will have:
 6. [Step 0 — Fork and personalise](#step-0--fork-and-personalise)
 7. [Step 1 — Run the app on your machine (Docker Compose)](#step-1--run-the-app-on-your-machine-docker-compose)
 8. [Step 2 — Create the AWS infrastructure (Terraform)](#step-2--create-the-aws-infrastructure-terraform)
-9. [Step 3 — Set up Jenkins (CI)](#step-3--set-up-jenkins-ci)
+9. [Step 3 — Set up Jenkins (CI) and pull request checks](#step-3--set-up-jenkins-ci-and-pull-request-checks)
 10. [Step 4 — Connect kubectl to the cluster](#step-4--connect-kubectl-to-the-cluster)
 11. [Step 5 — Install the cluster add-ons (Helm)](#step-5--install-the-cluster-add-ons-helm)
-12. [Step 6 — Create the app secrets](#step-6--create-the-app-secrets)
-13. [Step 7 — Deploy the shop (Argo CD)](#step-7--deploy-the-shop-argo-cd)
-14. [Step 8 — Domain and HTTPS](#step-8--domain-and-https)
-15. [Step 9 — Check everything](#step-9--check-everything)
-16. [Step 10 — Monitoring (Prometheus + Grafana)](#step-10--monitoring-prometheus--grafana)
-17. [Troubleshooting](#troubleshooting)
-18. [Teardown — delete everything](#teardown--delete-everything)
-19. [Security notes and ideas for extra work](#security-notes-and-ideas-for-extra-work)
+12. [Step 6 — Secrets in AWS Secrets Manager](#step-6--secrets-in-aws-secrets-manager)
+13. [Step 7 — Deploy dev and prod (Argo CD)](#step-7--deploy-dev-and-prod-argo-cd)
+14. [Step 8 — Domains and HTTPS](#step-8--domains-and-https)
+15. [Step 9 — The full release flow: dev, then prod](#step-9--the-full-release-flow-dev-then-prod)
+16. [Step 10 — Monitoring and Slack alerts](#step-10--monitoring-and-slack-alerts)
+17. [Step 11 — Logs (Loki)](#step-11--logs-loki)
+18. [Step 12 — Backups and restore](#step-12--backups-and-restore)
+19. [Step 13 — Load test](#step-13--load-test)
+20. [Troubleshooting](#troubleshooting)
+21. [Teardown — delete everything](#teardown--delete-everything)
+22. [Upgrading from the single-environment version](#upgrading-from-the-single-environment-version)
+23. [Security notes and ideas for extra work](#security-notes-and-ideas-for-extra-work)
 
 ---
 
@@ -54,25 +69,29 @@ When you finish, you will have:
 
 ```mermaid
 flowchart LR
-    dev([You]) -- git push --> gh[(GitHub)]
-    gh -- webhook --> jenkins[Jenkins]
+    devp([Developer]) -- pull request --> gh[(GitHub)]
+    gh -- "PR checks (GitHub Actions)" --> gh
+    gh -- "merge to main: webhook" --> jenkins[Jenkins]
     jenkins -- "test, build, scan" --> hub[(Docker Hub)]
-    jenkins -- "new image tag" --> gh
+    jenkins -- "new tag in overlays/dev" --> gh
+    gh -- "promotion PR: overlays/prod" --> gh
     argo[Argo CD] -- watches --> gh
-    argo -- deploys --> k8s[EKS cluster<br/>shop + MongoDB]
-    hub -- image --> k8s
-    user([Visitor]) -- HTTPS --> lb[Load balancer] --> k8s
-    graf[Prometheus + Grafana] -. watches .-> k8s
+    argo -- deploys --> dev[qbshop-dev]
+    argo -- deploys --> prod[qbshop prod]
+    sm[(AWS Secrets Manager)] -- External Secrets --> dev & prod
+    prod -- nightly backup --> s3[(S3)]
+    mon[Prometheus + Grafana + Loki] -. watches .-> dev & prod
+    mon -- alerts --> slack([Slack])
 ```
 
-**How a code change reaches the live website:**
+**How a code change reaches production:**
 
-1. You push code to GitHub.
-2. GitHub tells Jenkins (webhook). Jenkins runs the tests, builds two Docker images (the app and the data loader), scans them with Trivy and pushes them to Docker Hub.
-3. Jenkins writes the new image tag (the build number) into the files in `kubernetes/` and pushes that change to GitHub. **Jenkins never logs in to the cluster.**
-4. Argo CD sees the change in GitHub and updates the cluster. Kubernetes replaces the old pods with new ones.
-5. After every update, Argo CD runs a small Job that loads the product list into MongoDB.
-6. Prometheus collects numbers from the cluster all the time. Grafana shows them as graphs and alerts you when something breaks.
+1. A developer opens a **pull request**. GitHub Actions runs the tests, builds both Docker images and validates the Kubernetes files. Branch protection blocks the merge until these checks pass.
+2. The pull request is merged into `main`. GitHub tells Jenkins (webhook). Jenkins runs the tests again, builds two images (the app and the data loader), scans them with Trivy and pushes them to Docker Hub, tagged with the build number.
+3. Jenkins writes the new tag into `kubernetes/overlays/dev/image-tags.yaml` and pushes that change. **Jenkins never logs in to the cluster.**
+4. Argo CD sees the change and updates the **dev** environment. After every update, a Job loads the product list into MongoDB.
+5. You test the change on the dev domain. When it is good, `scripts/promote-to-prod.sh` opens a **promotion pull request** that copies the same tag to `overlays/prod`. After review and merge, Argo CD updates **prod**. The image in prod is exactly the one you tested in dev.
+6. All the time: Prometheus collects numbers, Loki collects logs, Grafana shows both, and Alertmanager posts in Slack when something breaks. Every night, MongoDB is backed up to S3.
 
 This way of working, where Git is the only place you change things and a tool keeps the cluster equal to Git, is called **GitOps**.
 
@@ -85,37 +104,48 @@ This way of working, where Git is the only place you change things and a tool ke
 | **Pod** | The smallest thing Kubernetes runs: one or more containers |
 | **Deployment** | Keeps a number of identical pods running and replaces them on update |
 | **StatefulSet** | Like a Deployment, but each pod keeps its own name and disk. Used for databases |
+| **Job / CronJob** | A pod that runs a task once and stops / the same on a schedule |
 | **Service** | A fixed name and address for a group of pods |
 | **Ingress** | Rules that send a web address (domain) to the right Service |
 | **Secret / ConfigMap** | Settings for the app. Secret = passwords, ConfigMap = everything else |
-| **Namespace** | A folder inside the cluster. Our shop lives in `qbshop` |
+| **Namespace** | A folder inside the cluster. Prod lives in `qbshop`, dev in `qbshop-dev` |
+| **Environment** | A full copy of the app for one purpose: dev for testing, prod for real users |
+| **Kustomize overlay** | The small list of differences for one environment, applied on top of the shared base |
+| **Promotion** | Moving a version that was tested in dev to prod |
 | **Helm chart** | A ready-made package of Kubernetes files, installed with one command |
+| **IRSA** | IAM Roles for Service Accounts: a pod gets AWS permissions without any AWS keys |
 | **Terraform state** | Terraform's memory of what it created. We keep it in an S3 bucket |
 | **CI / CD** | CI = test and build on every change. CD = deliver it to the servers |
 | **GitOps** | Git is the truth; a tool (Argo CD) makes the cluster match Git |
-| **Metrics** | Numbers measured over time: CPU, memory, requests, errors |
+| **Metrics / Logs** | Metrics = numbers over time (CPU, errors). Logs = the text lines the app prints |
 
 ## Repository layout
 
 ```
 .
 ├── src/                    # The app: pages, components, API routes
-│   ├── app/api/            #   API: auth, products, cart, orders, health checks
-│   └── lib/                #   Database connection, login helpers, validation
 ├── tests/                  # Unit tests (npm test)
+├── .github/workflows/      # Pull request checks (Step 3.8)
 ├── scripts/
 │   ├── migrate-data.ts           # Loads the products into MongoDB
 │   ├── Dockerfile.migration      # Image for the data loader
-│   ├── create-k8s-secrets.sh     # Creates the app passwords in the cluster (Step 6)
+│   ├── create-aws-secrets.sh     # Creates the passwords in AWS Secrets Manager (Step 6)
+│   ├── promote-to-prod.sh        # Opens the promotion pull request (Step 9)
+│   ├── restore-mongodb.sh        # Restores a backup from S3 (Step 12)
 │   └── create-grafana-secret.sh  # Creates the Grafana password (Step 10)
-├── .db/db.json             # The product list
 ├── Dockerfile              # App image
 ├── docker-compose.yml      # Run everything on your machine (Step 1)
-├── .env.example            # Template for your local settings
 ├── Jenkinsfile             # CI pipeline (Step 3)
-├── kubernetes/             # Files that Argo CD deploys (Step 7)
-├── argocd/                 # Argo CD settings (Step 7)
-├── monitoring/             # Prometheus, Grafana, alert rules (Step 10)
+├── kubernetes/
+│   ├── base/               # The app, the same for every environment
+│   ├── overlays/dev/       # What is different in dev (Jenkins updates the tag here)
+│   ├── overlays/prod/      # What is different in prod (changed only by pull request)
+│   ├── cluster/            # One per cluster: certificate issuer, secret store
+│   └── jobs/               # Run by hand: MongoDB restore
+├── argocd/                 # Argo CD apps and settings (Step 7)
+├── monitoring/             # Prometheus, Grafana, alert rules, Slack (Step 10)
+├── logging/                # Loki and Alloy (Step 11)
+├── loadtest/               # k6 load test (Step 13)
 ├── terraform/              # AWS infrastructure (Step 2)
 └── CHANGE-ME.md            # Every value you must replace with your own
 ```
@@ -124,10 +154,11 @@ This way of working, where Git is the only place you change things and a tool ke
 
 ### Accounts you need
 
-- **AWS** account that can create VPC, EC2, EKS and IAM resources
+- **AWS** account that can create VPC, EC2, EKS, IAM, S3 and Secrets Manager resources
 - **GitHub** account
 - **Docker Hub** account and an [access token](https://docs.docker.com/security/for-developers/access-tokens/) (use the token, not your password)
 - A **domain name** you control. A cheap one is fine. You need it for HTTPS in Step 8.
+- A **Slack** workspace where you can add an app (a free workspace is fine). You need it in Step 10.
 
 ### Tools on your workstation
 
@@ -144,24 +175,27 @@ Run every command in this README on your workstation (a Linux machine or EC2 ins
 | OpenSSL | `openssl version` |
 
 > [!WARNING]
-> **This project costs money.** EKS, the NAT gateway, the load balancer and the EC2 servers are paid by the hour. Finish the project in one or two sittings and **always do the [Teardown](#teardown--delete-everything) at the end.**
+> **This project costs money.** EKS, the NAT gateway, the load balancer, the EC2 servers and (a little) Secrets Manager are paid by the hour or month. Finish the project in a few sittings and **always do the [Teardown](#teardown--delete-everything) at the end.**
 > Create an [AWS Budget alert](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) before you start.
 
 ## Progress checklist
 
 Tick each step when its ✅ checkpoint is true.
 
-- [ ] Step 0 — My forks have my own Docker Hub user, domain and e-mail
+- [ ] Step 0 — My forks have my own Docker Hub user, domains and e-mail
 - [ ] Step 1 — The shop runs on my machine
-- [ ] Step 2 — Terraform created the VPC, the EKS cluster and the Jenkins server
-- [ ] Step 3 — My first Jenkins build pushed two images to Docker Hub
-- [ ] Step 4 — `kubectl get nodes` shows 2 Ready nodes
+- [ ] Step 2 — Terraform created the VPC, the EKS cluster, the Jenkins server and the backup bucket
+- [ ] Step 3 — My first Jenkins build pushed two images, and pull requests show two checks
+- [ ] Step 4 — `kubectl get nodes` shows 3 Ready nodes
 - [ ] Step 5 — Ingress, cert-manager and metrics-server are running
-- [ ] Step 6 — The `qbshop-secrets` Secret exists
-- [ ] Step 7 — Argo CD shows the app as Synced and Healthy
-- [ ] Step 8 — The shop opens at `https://<my-domain>`
-- [ ] Step 9 — A `git push` went all the way to the live site by itself
-- [ ] Step 10 — I saw my pods in Grafana and tested an alert
+- [ ] Step 6 — `qbshop/dev` and `qbshop/prod` exist in Secrets Manager and the secret store is Valid
+- [ ] Step 7 — Argo CD shows `qbshop-dev` and `qbshop-prod` as Synced and Healthy
+- [ ] Step 8 — Both shops open with HTTPS
+- [ ] Step 9 — A change went to dev by itself, then to prod through a promotion pull request
+- [ ] Step 10 — I saw my pods in Grafana and got an alert in Slack
+- [ ] Step 11 — I searched the shop's logs in Grafana
+- [ ] Step 12 — A backup is in S3 and I restored it in dev
+- [ ] Step 13 — The load test made the HPA add pods
 - [ ] Teardown — Everything is deleted
 
 ---
@@ -178,7 +212,7 @@ Tick each step when its ✅ checkpoint is true.
    git clone https://github.com/<your-user>/Qualibytes-Ecommerce.git
    cd Qualibytes-Ecommerce
    ```
-3. Open **[CHANGE-ME.md](CHANGE-ME.md)** and replace every value it lists (Docker Hub user, domain, e-mail, repository URL) with yours. Then:
+3. Open **[CHANGE-ME.md](CHANGE-ME.md)** and replace every value in **section 1** (Docker Hub user, domains, e-mail, repository URL) with yours. Section 1b is done after Step 2. Then:
    ```bash
    git add -A
    git commit -m "Use my own values"
@@ -256,15 +290,19 @@ docker compose down -v   # -v also deletes the database data
 
 ## Step 2 — Create the AWS infrastructure (Terraform)
 
-**What you will do:** Create the network, the Kubernetes cluster and the Jenkins server on AWS, with code.
+**What you will do:** Create the network, the Kubernetes cluster, the Jenkins server and the backup storage on AWS, with code.
 
 **Why:** With Terraform, the whole setup is written down. You can create it again or delete it with one command.
 
 Terraform creates:
 
 - a **VPC** (your private network) with public and private subnets in two zones
-- an **EKS cluster** with 2 worker nodes. The nodes sit in private subnets, so nobody can reach them directly from the internet.
+- an **EKS cluster** with 3 worker nodes. The nodes sit in private subnets, so nobody can reach them directly from the internet.
 - an **EC2 server for Jenkins**, which installs its tools by itself on first start
+- an **S3 bucket for MongoDB backups** (backups older than 14 days are deleted automatically)
+- two **IAM roles for pods (IRSA)**: one lets External Secrets Operator *read* the `qbshop/*` secrets, the other lets the backup job write to the backup bucket. No AWS keys are ever stored in the cluster.
+
+The secrets themselves are **not** created by Terraform: everything Terraform creates is written into its state file, and a password does not belong there.
 
 More details: **[terraform/README.md](terraform/README.md)**.
 
@@ -307,7 +345,19 @@ terraform apply                              # type "yes"; takes 15-20 minutes
 terraform output                             # shows the values you need next
 ```
 
-**You should see:** `Apply complete!` and outputs such as `jenkins_url`, `ssh_to_jenkins` and `configure_kubectl`. You need these values in Steps 3 and 4.
+**You should see:** `Apply complete!` and outputs such as `jenkins_url`, `configure_kubectl`, `external_secrets_role_arn`, `mongodb_backup_bucket` and `mongodb_backup_role_arn`.
+
+### 2.4 Put the backup values in Git
+
+The backup job needs to know your bucket and its IAM role. Both contain your AWS account ID, so they are different for everybody:
+
+```bash
+terraform output -raw mongodb_backup_bucket; echo
+terraform output -raw mongodb_backup_role_arn; echo
+cd ..
+```
+
+Put the two values in `kubernetes/base/13-mongodb-backup.yaml` (`BACKUP_BUCKET` and the `eks.amazonaws.com/role-arn` annotation; see CHANGE-ME.md section 1b), then commit and push.
 
 **If it fails:**
 
@@ -316,23 +366,24 @@ terraform output                             # shows the values you need next
 | `NoSuchBucket` at `init` | `backend.hcl` has an empty or wrong bucket name. Check `aws s3 ls`. |
 | `alias/eks/<cluster-name> already exists` | A cluster with the same name was deleted recently and its KMS key name is still reserved. Create `terraform.tfvars` with `cluster_name = "qualibytes-eks-cluster-2"` and run `terraform apply` again. |
 | `Error acquiring the state lock` | Another `terraform` command is still running. Wait for it to finish. |
+| `BucketAlreadyExists` for `qbshop-backups-...` | You created the project before in this account and the bucket is left over. Delete it in the S3 console, or import it. |
 
-✅ **Checkpoint:** `terraform output` shows the Jenkins URL and the `configure_kubectl` command.
+✅ **Checkpoint:** `terraform output` shows the Jenkins URL, and `13-mongodb-backup.yaml` in your fork has your bucket name and role ARN.
 
 ---
 
-## Step 3 — Set up Jenkins (CI)
+## Step 3 — Set up Jenkins (CI) and pull request checks
 
-**What you will do:** Connect Jenkins to GitHub and Docker Hub, and run the pipeline once.
+**What you will do:** Connect Jenkins to GitHub and Docker Hub, run the pipeline once, then protect the `main` branch.
 
-**Why:** After this step, every `git push` tests and builds the app automatically.
+**Why:** After this step, every change is checked before the merge, and built and deployed to dev after the merge.
 
 ### 3.1 Wait for Jenkins to install
 
 The Jenkins server installs Java, Jenkins, Docker, Trivy, AWS CLI, Helm and kubectl by itself. This takes about 5 minutes.
 
 ```bash
-ssh -i qualibytes-key ubuntu@<jenkins_public_ip>
+ssh -i terraform/qualibytes-key ubuntu@<jenkins_public_ip>
 sudo tail -f /var/log/cloud-init-output.log        # wait for "Installation complete", then Ctrl+C
 sudo cat /var/lib/jenkins/secrets/initialAdminPassword
 ```
@@ -396,14 +447,38 @@ Click **Build Now**. The pipeline:
 1. runs the unit tests
 2. builds two images: `<you>/qbshop-app:<build-number>` and `<you>/qbshop-migration:<build-number>`
 3. scans them with Trivy and pushes them to Docker Hub
-4. commits `ci: deploy image tag <n> [ci skip]` to your fork, with the new tag in `kubernetes/`
+4. commits `ci: deploy image tag <n> [ci skip]` to your fork, with the new tag in `kubernetes/overlays/dev/image-tags.yaml`
+
+Jenkins only ever changes the **dev** overlay. Prod is changed by a promotion pull request (Step 9).
 
 That commit triggers Jenkins again. The new build sees that the commit came from Jenkins and stops early with status **NOT_BUILT** (grey). This is on purpose: it stops an endless loop of builds.
 
 > [!NOTE]
 > The build ends **UNSTABLE** (yellow) at the Trivy stage. This is expected: the app uses Next.js 14, which no longer gets security updates, so Trivy reports findings. Open the `trivy-*.txt` file in the build's artifacts to see them.
 
-✅ **Checkpoint:** Docker Hub shows both images with the build number as the tag, and your fork has the `ci: deploy image tag` commit.
+### 3.8 Pull request checks and branch protection
+
+`.github/workflows/pr-checks.yml` runs on every pull request to `main`, on GitHub's own servers:
+
+| Check | What it does |
+|---|---|
+| **Tests and Docker build** | `npm test`, then builds both images (it does not push them) |
+| **Kubernetes manifests** | builds the dev and prod overlays with Kustomize and validates every resource with kubeconform |
+
+GitHub Actions is on by default in a fork only after you allow it: **your fork → Actions → "I understand my workflows, go ahead and enable them"**.
+
+Now make the checks **required**. **Your fork → Settings → Branches → Add branch protection rule** (or **Rules → Rulesets**):
+
+- Branch name pattern: `main`
+- ✅ **Require a pull request before merging** (in a team: *Require approvals: 1*)
+- ✅ **Require status checks to pass before merging**, then search and add `Tests and Docker build` and `Kubernetes manifests`
+- ❌ Leave **Do not allow bypassing the above settings** unticked
+
+Why the last one: Jenkins pushes the dev image tag straight to `main` with your token. As the repository owner, your token may bypass the rule; everybody else must open a pull request.
+
+**Try it:** create a branch, change a word in `src/`, push it and open a pull request. Both checks run; the **Merge** button turns green only when they pass.
+
+✅ **Checkpoint:** Docker Hub shows both images with the build number as the tag, your fork has the `ci: deploy image tag` commit, and a test pull request shows two green checks.
 
 ---
 
@@ -417,11 +492,11 @@ Use the **same AWS user** that ran `terraform apply`. Terraform made that user a
 cd terraform
 $(terraform output -raw configure_kubectl)          # runs: aws eks update-kubeconfig ...
 cd ..
-kubectl get nodes                                   # 2 nodes, STATUS Ready
+kubectl get nodes                                   # 3 nodes, STATUS Ready
 kubectl get pods -n kube-system | grep ebs-csi      # the disk driver is Running
 ```
 
-✅ **Checkpoint:** 2 nodes are `Ready`.
+✅ **Checkpoint:** 3 nodes are `Ready`.
 
 ---
 
@@ -451,44 +526,92 @@ helm install cert-manager jetstack/cert-manager \
 helm install metrics-server metrics-server/metrics-server --namespace kube-system
 ```
 
+Then tell cert-manager to use Let's Encrypt. This is one object for the whole cluster, shared by dev and prod:
+
+```bash
+kubectl wait --for=condition=available deployment --all -n cert-manager --timeout=180s
+kubectl apply -f kubernetes/cluster/cluster-issuer.yaml
+```
+
 Check:
 
 ```bash
 kubectl get pods -n ingress-nginx     # controller Running
 kubectl get pods -n cert-manager      # 3 pods Running
+kubectl get clusterissuer             # letsencrypt-prod  READY True
 kubectl top nodes                     # shows CPU and memory (wait about 1 minute)
 ```
 
-✅ **Checkpoint:** All pods are `Running` and `kubectl top nodes` shows numbers.
+✅ **Checkpoint:** All pods are `Running`, the ClusterIssuer is `READY True` and `kubectl top nodes` shows numbers.
 
 ---
 
-## Step 6 — Create the app secrets
+## Step 6 — Secrets in AWS Secrets Manager
 
-**What you will do:** Create the MongoDB password and the login secret inside the cluster.
+**What you will do:** Store the passwords in AWS Secrets Manager and install **External Secrets Operator**, which copies them into the cluster.
 
-**Why:** Passwords never go into Git. In Kubernetes, a Secret is only base64 *encoded*, not encrypted, so anyone who can read the file can read the password. That is why we create the Secret with a script instead of a YAML file in Git.
+**Why:** Passwords never go into Git. In Kubernetes, a Secret is only base64 *encoded*, not encrypted, so a Secret YAML in Git would leak the password to anyone who can read the repository. With this setup:
 
-These are new values for the cluster. The `.env` file from Step 1 was only for Docker Compose on your machine; the cluster cannot read it, and it has its own new MongoDB.
+- the real values live in **AWS Secrets Manager** (encrypted, every read is logged in CloudTrail)
+- Git only contains the **name** of the secret (`kubernetes/base/05-external-secret.yaml`)
+- the operator creates the normal Kubernetes Secret `qbshop-secrets` in each namespace, and keeps it up to date
+- dev and prod have **different** passwords: `qbshop/dev` and `qbshop/prod`
+
+### 6.1 Create the secrets in AWS
 
 ```bash
-./scripts/create-k8s-secrets.sh
-kubectl get secret qbshop-secrets -n qbshop    # TYPE Opaque, DATA 4
+./scripts/create-aws-secrets.sh dev
+./scripts/create-aws-secrets.sh prod
+aws secretsmanager list-secrets --query "SecretList[].Name"   # qbshop/dev, qbshop/prod
 ```
 
-The script creates the `qbshop` namespace and the `qbshop-secrets` Secret with 4 values: MongoDB user, MongoDB password, MongoDB connection string and JWT secret. If the Secret already exists, it does nothing, so running it twice is safe.
+Each secret holds 4 values: MongoDB user, MongoDB password, MongoDB connection string and JWT secret. The script makes random ones. If a secret already exists, it does nothing, so running it twice is safe.
 
-> Run this **before** Step 7. Without the Secret, the pods cannot start.
+These are new values for the cluster. The `.env` file from Step 1 was only for Docker Compose on your machine; the cluster cannot read it, and it has its own new databases.
 
-✅ **Checkpoint:** `qbshop-secrets` shows `DATA 4`.
+### 6.2 Install External Secrets Operator
+
+The operator's ServiceAccount gets the IAM role that Terraform created (IRSA), so it can read `qbshop/*` and nothing else:
+
+```bash
+helm repo add external-secrets https://charts.external-secrets.io
+helm repo update
+
+helm install external-secrets external-secrets/external-secrets \
+  --namespace external-secrets --create-namespace \
+  --version 2.15.0 \
+  --set serviceAccount.annotations."eks\.amazonaws\.com/role-arn"="$(terraform -chdir=terraform output -raw external_secrets_role_arn)"
+
+kubectl wait --for=condition=available deployment --all -n external-secrets --timeout=180s
+```
+
+### 6.3 Tell the operator where the secrets are
+
+```bash
+kubectl apply -f kubernetes/cluster/cluster-secret-store.yaml
+kubectl get clustersecretstore        # aws-secrets-manager  STATUS Valid  READY True
+```
+
+✅ **Checkpoint:** The secret store shows `Valid` / `READY True`. (The `qbshop-secrets` Secrets appear in Step 7, when Argo CD creates the namespaces.)
 
 ---
 
-## Step 7 — Deploy the shop (Argo CD)
+## Step 7 — Deploy dev and prod (Argo CD)
 
-**What you will do:** Install Argo CD and point it to the `kubernetes/` folder of your fork.
+**What you will do:** Install Argo CD and give it two applications, one per environment.
 
 **Why:** From now on you never run `kubectl apply` for the app. You change Git, and Argo CD changes the cluster.
+
+| Argo CD application | Git folder | Namespace | Changed by |
+|---|---|---|---|
+| `qbshop-dev` | `kubernetes/overlays/dev` | `qbshop-dev` | Jenkins, after every merge to `main` |
+| `qbshop-prod` | `kubernetes/overlays/prod` | `qbshop` | a promotion pull request (Step 9) |
+
+Both overlays use the same files from `kubernetes/base/`. Each overlay only lists what is different: namespace, domain, image tags, number of pods and which AWS secret to read. To see exactly what Argo CD will apply:
+
+```bash
+kubectl kustomize kubernetes/overlays/dev | less
+```
 
 ### 7.1 Install Argo CD
 
@@ -516,15 +639,27 @@ kubectl apply -f argocd/argocd-ingress.yaml
 
 The UI will open at `https://argocd.<your-domain>` after Step 8.
 
-### 7.3 Deploy the shop
+### 7.3 Give prod its first version
+
+Your first Jenkins build put its tag in the dev overlay only. Prod still has the tag from the original repository, which does not exist in your Docker Hub. Promote your tag to prod once now (Step 9 explains this script in detail):
+
+```bash
+./scripts/promote-to-prod.sh
+```
+
+Open the link it prints, create the pull request, wait for the two checks, and merge it.
+
+### 7.4 Deploy both environments
 
 ```bash
 kubectl apply -f argocd/application.yaml
-kubectl get applications -n argocd     # qbshop: Synced, Healthy (1-3 minutes)
-kubectl get pods -n qbshop -w          # Ctrl+C to stop watching
+kubectl get applications -n argocd         # qbshop-dev and qbshop-prod: Synced, Healthy (2-4 minutes)
+kubectl get externalsecret -A              # both: SecretSynced, READY True
+kubectl get pods -n qbshop                 # prod
+kubectl get pods -n qbshop-dev             # dev
 ```
 
-**You should see:**
+**You should see (prod):**
 
 | Pod | Status | What it is |
 |---|---|---|
@@ -532,15 +667,17 @@ kubectl get pods -n qbshop -w          # Ctrl+C to stop watching
 | `qbshop-...` (2 pods) | `1/1 Running` | The shop |
 | `db-migration-...` | `Completed` | Loaded the products, then stopped |
 
-> After your first login, change the admin password in **User Info → Update Password**.
+Dev looks the same with **1** shop pod.
 
-✅ **Checkpoint:** `qbshop` is `Synced` and `Healthy`.
+> After your first login to Argo CD, change the admin password in **User Info → Update Password**.
+
+✅ **Checkpoint:** `qbshop-dev` and `qbshop-prod` are `Synced` and `Healthy`.
 
 ---
 
-## Step 8 — Domain and HTTPS
+## Step 8 — Domains and HTTPS
 
-**What you will do:** Point your domain to the load balancer and get HTTPS certificates.
+**What you will do:** Point your domains to the load balancer and get HTTPS certificates.
 
 ### 8.1 Find the load balancer address
 
@@ -555,7 +692,8 @@ At your domain provider, create these **CNAME** records. Each one points to the 
 
 | Name | For |
 |---|---|
-| `qbshop` (the host in `kubernetes/10-ingress.yaml`) | the shop |
+| `qbshop` (the host in `kubernetes/base/10-ingress.yaml`) | the shop, prod |
+| `qbshop-dev` (the host in `kubernetes/overlays/dev/kustomization.yaml`) | the shop, dev |
 | `argocd` (the host in `argocd/argocd-ingress.yaml`) | the Argo CD UI |
 | `grafana` | Grafana, used in Step 10 |
 
@@ -567,43 +705,53 @@ When DNS works, cert-manager gets the certificates by itself.
 
 ```bash
 nslookup qbshop.<your-domain>            # must return the load balancer
-kubectl get certificate -n qbshop        # READY True after 1-5 minutes
-kubectl get certificate -n argocd        # READY True after 1-5 minutes
+kubectl get certificate -A               # READY True after 1-5 minutes
 ```
 
-Open `https://qbshop.<your-domain>` (the shop) and `https://argocd.<your-domain>` (Argo CD).
+Open `https://qbshop.<your-domain>` (prod), `https://qbshop-dev.<your-domain>` (dev) and `https://argocd.<your-domain>` (Argo CD).
 
-**If it fails:** a certificate that stays `READY False` almost always means DNS is not ready yet. Check with `nslookup`, wait a few minutes, then run `kubectl describe challenge -n qbshop`.
+**If it fails:** a certificate that stays `READY False` almost always means DNS is not ready yet. Check with `nslookup`, wait a few minutes, then run `kubectl describe challenge -A`.
 
-✅ **Checkpoint:** The shop opens with a padlock 🔒 in the browser.
+✅ **Checkpoint:** Both shops open with a padlock 🔒 in the browser.
 
 ---
 
-## Step 9 — Check everything
+## Step 9 — The full release flow: dev, then prod
+
+First check that everything answers:
 
 ```bash
 curl -s https://qbshop.<your-domain>/api/health          # {"status":"ok"}     the app is alive
 curl -s https://qbshop.<your-domain>/api/health/ready    # {"status":"ready"}  the app can reach MongoDB
 curl -sI http://qbshop.<your-domain> | head -1           # 308 Permanent Redirect   HTTP goes to HTTPS
-kubectl get hpa -n qbshop                                # TARGETS shows a %, not <unknown>
+kubectl get hpa -A                                       # TARGETS shows a %, not <unknown>
 ```
 
-**Now try the full loop:**
+**Now release a change the way a company does:**
 
-1. Change some text in `src/`, then `git commit` and `git push`.
-2. Watch Jenkins build and push the new image, then commit the new tag.
-3. Watch Argo CD replace the pods (within about 3 minutes).
-4. Refresh the shop and see your change. You did not run a single `kubectl` command.
+1. **Branch and pull request.** Create a branch, change some text in `src/`, push it and open a pull request. The two checks run.
+2. **Merge.** When the checks are green, merge. Jenkins builds, pushes the images and commits the new tag to `overlays/dev`.
+3. **Dev.** Within about 3 minutes Argo CD updates `qbshop-dev`. Open `https://qbshop-dev.<your-domain>` and check your change. Prod has not changed.
+4. **Promote.** When dev is good:
+   ```bash
+   ./scripts/promote-to-prod.sh          # or: ./scripts/promote-to-prod.sh <build-number>
+   ```
+   The script copies the dev tag into `overlays/prod/image-tags.yaml`, commits on a branch `release/prod-<tag>` and prints the link for the pull request. The commit message contains `[ci skip]`, so Jenkins does not build again: prod gets **exactly the image you tested in dev**.
+5. **Prod.** Open the pull request, wait for the checks, merge. Argo CD updates `qbshop-prod`. Refresh `https://qbshop.<your-domain>`.
 
-✅ **Checkpoint:** Your change is live on the website.
+You did not run a single `kubectl` command for the release, and Git shows who released what and when.
+
+**Rollback:** in GitHub, open the merged promotion pull request and click **Revert**, then merge the revert pull request. Or run `./scripts/promote-to-prod.sh <previous-build-number>`.
+
+✅ **Checkpoint:** Your change reached dev by itself and prod through a promotion pull request.
 
 ---
 
-## Step 10 — Monitoring (Prometheus + Grafana)
+## Step 10 — Monitoring and Slack alerts
 
-**What you will do:** Add graphs and alerts to your cluster, so you can see what is happening and get warned when something breaks.
+**What you will do:** Add graphs and alerts to your cluster, and send the alerts to Slack.
 
-**Why:** `kubectl` shows you what is happening *right now*. Monitoring keeps a history, shows it as graphs and warns you before users complain.
+**Why:** `kubectl` shows you what is happening *right now*. Monitoring keeps a history, shows it as graphs and tells you when something breaks, even when you are not looking.
 
 **The tools, in one line each:**
 
@@ -611,17 +759,31 @@ kubectl get hpa -n qbshop                                # TARGETS shows a %, no
 |---|---|
 | **Prometheus** | Collects numbers (CPU, memory, requests, errors) every 30 seconds and stores them |
 | **Grafana** | Shows those numbers as dashboards in your browser |
-| **Alertmanager** | Receives the alerts from Prometheus, for example "the app is down", and can send them on (e-mail, Slack) |
+| **Alertmanager** | Receives the alerts from Prometheus, groups them and posts them in Slack |
 
 All three are installed together by one Helm chart, `kube-prometheus-stack`. Argo CD installs it for you from Git, the same way it deploys the shop.
 
-### 10.1 Install
+### 10.1 Create a Slack webhook
+
+1. In Slack, create a channel `#qbshop-alerts`.
+2. Go to **https://api.slack.com/apps → Create New App → From scratch**, give it a name (`Alertmanager`) and pick your workspace.
+3. **Incoming Webhooks** → turn it **On** → **Add New Webhook to Workspace** → choose `#qbshop-alerts` → **Allow**.
+4. Copy the webhook URL (`https://hooks.slack.com/services/...`). Treat it like a password: anyone who has it can post in your channel.
+5. Store it in Secrets Manager:
+   ```bash
+   ./scripts/create-aws-secrets.sh monitoring     # paste the URL when asked
+   ```
+
+If you used a different channel name, change `channel:` in `monitoring/k8s/slack-alerts.yaml`.
+
+### 10.2 Install
 
 ```bash
 ./scripts/create-grafana-secret.sh            # creates the Grafana password; copy it now
 kubectl apply -f monitoring/monitoring-app.yaml
 kubectl get applications -n argocd            # wait until monitoring is Synced + Healthy (3-5 min)
 kubectl get pods -n monitoring                # all pods Running
+kubectl get externalsecret -n monitoring      # alertmanager-slack: SecretSynced
 ```
 
 Turn on traffic numbers from the NGINX Ingress (visitors, errors, speed):
@@ -632,7 +794,7 @@ helm upgrade ingress-nginx ingress-nginx/ingress-nginx \
   -f monitoring/ingress-nginx-metrics.yaml
 ```
 
-### 10.2 Open Grafana
+### 10.3 Open Grafana
 
 1. Make sure the `grafana` CNAME record from Step 8 exists.
 2. Wait until the certificate is ready:
@@ -640,21 +802,21 @@ helm upgrade ingress-nginx ingress-nginx/ingress-nginx \
    kubectl get certificate -n monitoring   # grafana-tls: READY True
    ```
 3. Open **https://grafana.\<your-domain\>**.
-4. Log in as **admin** with the password from 10.1. Lost it?
+4. Log in as **admin** with the password from 10.2. Lost it?
    ```bash
    kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
    ```
 
-### 10.3 Look around
+### 10.4 Look around
 
 | Open this in Grafana | What it shows |
 |---|---|
-| Dashboards → **Kubernetes / Compute Resources / Namespace (Pods)**, namespace `qbshop` | CPU and memory of each shop pod |
+| Dashboards → **Kubernetes / Compute Resources / Namespace (Pods)**, namespace `qbshop` or `qbshop-dev` | CPU and memory of each shop pod |
 | Dashboards → **NGINX Ingress controller** | Visitors per second, errors, page speed |
 | Dashboards → **Node Exporter / Nodes** | CPU, memory and disk of each server |
-| **Alerting → Alert rules** | Our 6 alerts and their state |
+| **Alerting → Alert rules** | Our 7 alerts and their state |
 
-Our 6 alerts (in `monitoring/k8s/alert-rules.yaml`):
+Our 7 alerts (in `monitoring/k8s/alert-rules.yaml`). They watch **both** environments, and every alert says which namespace it is about:
 
 | Alert | Fires when |
 |---|---|
@@ -663,25 +825,30 @@ Our 6 alerts (in `monitoring/k8s/alert-rules.yaml`):
 | QbshopPodRestarting | A pod restarts more than 3 times in 15 minutes |
 | QbshopHighErrorRate | More than 5% of requests fail with a 5xx error |
 | QbshopSlowResponses | Pages take more than 1 second (for 95% of visitors) |
+| MongoDBBackupMissing | No successful backup for more than 26 hours (Step 12) |
 | NodeDiskAlmostFull | A server disk is more than 85% full |
 
-### 10.4 Test an alert
+Every rule has the label `team: qbshop`. `monitoring/k8s/slack-alerts.yaml` sends exactly these alerts to Slack, so the many general alerts of the chart do not flood your channel.
 
-Argo CD puts back any change you make by hand. So first, pause it:
+### 10.5 Test an alert (in dev)
 
-```bash
-kubectl patch application qbshop -n argocd --type merge -p '{"spec":{"syncPolicy":null}}'
-kubectl scale deployment qbshop -n qbshop --replicas=0   # take the shop down
-```
-
-Wait 2 minutes. In **Alerting → Alert rules**, `QbshopAppDown` changes from **Pending** to **Firing** 🔴.
-
-Bring everything back:
+Take the dev shop down:
 
 ```bash
-kubectl apply -f argocd/application.yaml   # Argo CD is back in control
-kubectl get pods -n qbshop -w              # 2 pods return, the alert goes back to Normal
+kubectl scale deployment qbshop -n qbshop-dev --replicas=0
 ```
+
+Argo CD does **not** undo this, and that is on purpose: the number of pods is not in Git (the HPA owns it), so there is nothing to compare. The HPA does not scale up from 0 either.
+
+Wait 2 minutes. In Grafana **Alerting → Alert rules**, `QbshopAppDown` changes from **Pending** to **Firing** 🔴. About 30 seconds later, Slack shows `[FIRING] QbshopAppDown` with the namespace `qbshop-dev`.
+
+Bring it back:
+
+```bash
+kubectl scale deployment qbshop -n qbshop-dev --replicas=1
+```
+
+A few minutes later Slack shows `[RESOLVED] QbshopAppDown`.
 
 > Prometheus and Alertmanager have no web address of their own on purpose: they have no login. Only Grafana, which has a login, is open on the internet.
 
@@ -691,10 +858,128 @@ kubectl get pods -n qbshop -w              # 2 pods return, the alert goes back 
 |---|---|
 | `monitoring` stays OutOfSync | Wait 5 minutes (Argo CD tries again). Then run `kubectl describe application monitoring -n argocd`. |
 | Grafana pod does not start | You skipped `create-grafana-secret.sh`. Run it, then delete the Grafana pod. |
-| `helm upgrade` says *no matches for kind ServiceMonitor* | The monitoring stack is not installed yet. Finish the first part of 10.1. |
-| NGINX dashboard is empty | You skipped the `helm upgrade` in 10.1, or nobody has opened the shop yet. |
+| `alertmanager-slack` shows `SecretSyncedError` | The AWS secret `qbshop/monitoring` is missing. Step 10.1. |
+| Alert fires in Grafana but nothing in Slack | `kubectl logs -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0`. A `404` or `invalid_token` means the webhook URL is wrong: update it with `aws secretsmanager put-secret-value`. |
+| `helm upgrade` says *no matches for kind ServiceMonitor* | The monitoring stack is not installed yet. Finish 10.2 first. |
+| NGINX dashboard is empty | You skipped the `helm upgrade` in 10.2, or nobody has opened the shop yet. |
 
-✅ **Checkpoint:** You logged in to Grafana, saw your pods on a dashboard and watched one alert fire and clear.
+✅ **Checkpoint:** You saw your pods on a dashboard and got a FIRING and a RESOLVED message in Slack.
+
+---
+
+## Step 11 — Logs (Loki)
+
+**What you will do:** Collect the logs of every pod in one place and search them in Grafana.
+
+**Why:** `kubectl logs` shows one pod at a time, and the logs are gone when the pod is deleted. With Loki you search all pods at once, including pods that no longer exist.
+
+| Tool | Job |
+|---|---|
+| **Grafana Alloy** | Reads the logs of every pod through the Kubernetes API and sends them to Loki |
+| **Grafana Loki** | Stores the logs for 7 days (10 GiB EBS volume) |
+
+```bash
+kubectl apply -f logging/loki-app.yaml
+kubectl apply -f logging/alloy-app.yaml
+kubectl get applications -n argocd     # loki and alloy: Synced, Healthy (2-3 minutes)
+kubectl get pods -n logging            # loki-0 and alloy-... Running
+```
+
+Grafana already knows Loki (`additionalDataSources` in `monitoring/monitoring-app.yaml`). In Grafana open **Explore**, choose the data source **Loki** and try:
+
+| Query | Shows |
+|---|---|
+| `{namespace="qbshop", app="qbshop"}` | All prod shop logs |
+| `{namespace="qbshop-dev"} \|= "error"` | Lines that contain "error" in dev |
+| `{app="mongodb-backup"}` | Output of the backup jobs (Step 12) |
+| `sum by (namespace) (count_over_time({app="qbshop"} \|= "error" [5m]))` | Number of error lines per environment, as a graph |
+
+✅ **Checkpoint:** You see the shop's log lines in Grafana Explore.
+
+---
+
+## Step 12 — Backups and restore
+
+**What you will do:** Check the nightly MongoDB backup and practise a restore.
+
+**Why:** A backup you have never restored is only a hope. Companies test restores regularly.
+
+`kubernetes/base/13-mongodb-backup.yaml` runs every night at 02:00 (India time) in both environments:
+
+1. `mongodump` writes the `easyshop` database to a compressed file
+2. the AWS CLI uploads it to `s3://<backup-bucket>/<namespace>/qbshop-<date>-<time>.archive.gz`
+
+The pod gets its S3 permission from the IAM role (IRSA). It can write to and read from this one bucket only. S3 deletes backups older than 14 days.
+
+### 12.1 Run a backup now
+
+```bash
+kubectl -n qbshop-dev create job --from=cronjob/mongodb-backup backup-now
+kubectl -n qbshop-dev wait --for=condition=complete job/backup-now --timeout=300s
+kubectl -n qbshop-dev logs job/backup-now -c upload         # "Backup uploaded: s3://..."
+aws s3 ls "s3://$(terraform -chdir=terraform output -raw mongodb_backup_bucket)/qbshop-dev/"
+```
+
+### 12.2 Practise a restore in dev
+
+1. Open the dev shop, register a new user, and remember the e-mail.
+2. Make a fresh backup (12.1, with the job name `backup-2`).
+3. "Lose" the data: delete the products from the database:
+   ```bash
+   kubectl -n qbshop-dev exec mongodb-0 -- sh -c \
+     'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --quiet easyshop --authenticationDatabase admin --eval "db.products.deleteMany({})"'
+   ```
+   The dev shop now shows no products.
+4. Restore the latest backup:
+   ```bash
+   ./scripts/restore-mongodb.sh dev       # type "yes" when asked
+   ```
+5. Refresh the dev shop: the products are back, and you can log in with the user from point 1.
+
+> Never practise on prod. `restore-mongodb.sh prod` exists for a real emergency, and it replaces the current prod data.
+
+✅ **Checkpoint:** A backup file is in S3, and the restore brought the dev data back.
+
+---
+
+## Step 13 — Load test
+
+**What you will do:** Send traffic to the dev shop with [k6](https://k6.io) and watch the autoscaler (HPA) add pods.
+
+**Why:** You want to know how many users the shop can serve, and to see that autoscaling really works, before real users find out for you.
+
+`loadtest/k6-script.js` simulates 30 shoppers for 6 minutes. It runs inside the cluster against the dev Service, so it never touches prod and does not depend on DNS.
+
+Open a second terminal and watch the HPA:
+
+```bash
+kubectl -n qbshop-dev get hpa qbshop-hpa -w
+```
+
+In the first terminal, start the test:
+
+```bash
+kubectl -n qbshop-dev create configmap k6-script \
+  --from-file=loadtest/k6-script.js --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n qbshop-dev delete job k6-load-test --ignore-not-found
+kubectl -n qbshop-dev apply -f loadtest/k6-job.yaml
+kubectl -n qbshop-dev logs -f job/k6-load-test
+```
+
+**You should see:** CPU in the HPA goes above 70%, and `REPLICAS` grows from 1 to 2 or 3. When the test ends, it goes back down to 1 after about 5 minutes.
+
+At the end, k6 prints a summary. Write down **your** numbers:
+
+| Number | Where in the k6 summary | Your value |
+|---|---|---|
+| Requests per second | `http_reqs` (the `/s` value) | |
+| 95% of requests faster than | `http_req_duration ... p(95)` | |
+| Error rate | `http_req_failed` | |
+| Highest number of pods | the `-w` window | |
+
+Also look at Grafana during the test: the NGINX dashboard (dev requests) and **Kubernetes / Compute Resources / Namespace (Pods)** for `qbshop-dev`.
+
+✅ **Checkpoint:** The HPA added at least one pod, and you have your four numbers.
 
 ---
 
@@ -708,48 +993,86 @@ kubectl get pods -n qbshop -w              # 2 pods return, the alert goes back 
 | `permission denied ... docker.sock` in Jenkins | Jenkins was not restarted after joining the `docker` group | `sudo systemctl restart jenkins` |
 | Webhook has a red ✗ in GitHub | Wrong URL, or Jenkins not reachable | The URL must end with `/github-webhook/` |
 | Build fails at *Update Kubernetes Manifests* with 403 | The GitHub token cannot write to your fork | Give the token *Contents: Read and write* |
-| Pods show `CreateContainerConfigError` | The Secret is missing | Step 6 |
+| Build fails at *Update Kubernetes Manifests*: *protected branch* | Branch protection blocks Jenkins | Untick *Do not allow bypassing the above settings* (Step 3.8) |
+| Pull request shows no checks | GitHub Actions is not enabled in your fork | Your fork → **Actions** → enable workflows |
+| `clustersecretstore` is not `Valid` | The operator has no AWS permission | Check the role ARN: `kubectl -n external-secrets get sa external-secrets -o yaml`. Re-run the `helm install` of Step 6.2 with `helm upgrade` |
+| ExternalSecret shows `SecretSyncedError` | The AWS secret does not exist, or has another name | `aws secretsmanager list-secrets`. Step 6.1 |
+| Pods show `CreateContainerConfigError` | The Secret `qbshop-secrets` is missing | `kubectl get externalsecret -A`, then the two rows above |
 | `mongodb-0` stays `Pending` | The disk was not created | `kubectl describe pvc -n qbshop`. In the EKS console, check that the `aws-ebs-csi-driver` add-on is *Active* |
 | App pods are `0/1 Running` | The app cannot reach MongoDB | `kubectl logs -n qbshop deploy/qbshop` and `kubectl logs -n qbshop mongodb-0` |
-| `ImagePullBackOff` | The image name or tag is not on Docker Hub | Check your Docker Hub user in `kubernetes/` and that the pipeline pushed |
-| Argo CD: *no matches for kind ClusterIssuer* | cert-manager is not installed | Step 5 |
+| `ImagePullBackOff` in prod | Prod still has a tag that is not in your Docker Hub | Step 7.3 |
+| `ImagePullBackOff` in dev | The image name or tag is not on Docker Hub | Check your Docker Hub user in `kubernetes/` and that the pipeline pushed |
+| Pods stay `Pending`, *Insufficient cpu* | The nodes are full | `kubectl get nodes`: you need 3. See the note in `terraform/eks.tf` |
 | Certificate stays `READY False` | DNS does not point to the load balancer yet | Step 8.3 |
 | HPA shows `<unknown>` | metrics-server is missing | Step 5 |
+| Backup job: `AccessDenied` | Wrong role ARN or bucket in `13-mongodb-backup.yaml` | Step 2.4 |
 | Monitoring problems | | See "If it fails" in Step 10 |
 
 ## Teardown — delete everything
 
-**Do this every time you finish.** Delete things **in this order**. The load balancer was created by Kubernetes, not by Terraform; if it still exists, Terraform cannot delete the VPC.
+**Do this every time you finish.** Delete things **in this order**. The load balancer and the EBS volumes were created by Kubernetes, not by Terraform; if they still exist, Terraform cannot delete the VPC.
 
 ```bash
 # 1. Delete the shop (Argo CD stops re-creating it)
 kubectl delete -f argocd/application.yaml
-kubectl delete namespace qbshop               # also deletes the MongoDB disk
+kubectl delete namespace qbshop qbshop-dev    # also deletes the MongoDB disks
 
-# 2. Delete monitoring
+# 2. Delete logs and monitoring
+kubectl delete -f logging/alloy-app.yaml -f logging/loki-app.yaml
 kubectl delete -f monitoring/monitoring-app.yaml
-kubectl delete namespace monitoring           # also deletes the Prometheus disk
+kubectl delete namespace logging monitoring   # also deletes the Loki and Prometheus disks
 
 # 3. Delete the load balancer (wait until the command finishes)
 helm uninstall ingress-nginx -n ingress-nginx
 
-# 4. Delete the AWS infrastructure (about 15 minutes)
+# 4. Delete the secrets in AWS Secrets Manager. Without
+#    --force-delete-without-recovery AWS keeps them for 7-30 days, and
+#    the same names cannot be created again during that time.
+for s in qbshop/dev qbshop/prod qbshop/monitoring; do
+  aws secretsmanager delete-secret --secret-id "$s" --force-delete-without-recovery
+done
+
+# 5. Delete the AWS infrastructure, including the backup bucket (about 15 minutes)
 cd terraform
 terraform destroy                             # type "yes"
 ```
 
 When you are completely done with the project, also delete the S3 state bucket. Then check the AWS console for anything left: **EC2 → Load Balancers** and **EC2 → Volumes** should be empty.
 
+## Upgrading from the single-environment version
+
+Use this only if your cluster still runs the earlier version of this project (one Argo CD app called `qbshop` that watched `kubernetes/`). It keeps your prod data.
+
+1. **Update your fork:** GitHub → your fork → **Sync fork**. Then redo CHANGE-ME.md for the new files (overlays, backup values, Slack channel).
+2. **Terraform:** `terraform apply` creates the new IAM roles and the backup bucket. Then Step 2.4. For the third node, see the note in `terraform/eks.tf`.
+3. **Secrets:** Step 6.2 and 6.3, then:
+   ```bash
+   ./scripts/create-aws-secrets.sh prod   # copies your CURRENT prod passwords from the cluster
+   ./scripts/create-aws-secrets.sh dev    # new passwords for dev
+   ```
+   Copying matters: MongoDB set its admin password when its disk was first created, so prod must keep the same one.
+4. **Switch Argo CD to the new apps** (your pods keep running during this):
+   ```bash
+   kubectl -n argocd delete application qbshop          # removes only the app, not the pods
+   kubectl -n qbshop delete secret qbshop-secrets       # External Secrets re-creates it from AWS
+   kubectl apply -f kubernetes/cluster/cluster-issuer.yaml
+   kubectl apply -f argocd/application.yaml
+   ```
+5. Continue with Steps 3.8, 7.3, 8 (the `qbshop-dev` record), 10.1 and 11-13.
+
 ## Security notes and ideas for extra work
 
 **What this project already does right**
 
-- No passwords in Git: `.env` is ignored, and Kubernetes Secrets are created by a script.
+- No passwords in Git: `.env` is ignored, and Kubernetes Secrets come from AWS Secrets Manager.
+- Dev and prod have separate passwords and separate databases.
+- No AWS keys in the cluster: pods get narrow permissions through IRSA.
+- Nothing reaches `main` without passing tests, and prod changes only through a reviewed pull request.
 - The login token is in an `httpOnly`, `Secure` cookie that JavaScript cannot read.
 - Prices and totals are always calculated on the server.
 - Admin pages and APIs check the user's role.
 - Containers run as a normal user, not as root.
-- MongoDB needs a password and cannot be reached from outside the cluster.
+- MongoDB needs a password, cannot be reached from outside the cluster, and is backed up every night.
 - Worker nodes are in private subnets.
 - Every image is scanned by Trivy before it is pushed.
 
@@ -759,10 +1082,10 @@ When you are completely done with the project, also delete the S3 state bucket. 
 |---|---|---|
 | Next.js 14 no longer gets security updates | Trivy keeps reporting findings | Upgrade to a supported Next.js, then set `failOnVulnerabilities: true` in the `Jenkinsfile` |
 | The community NGINX Ingress controller was retired in March 2026 | It is the front door of the cluster | Move to the Gateway API or another maintained Ingress controller |
-| Secrets are created by a script | Nothing records who changed them | Use External Secrets Operator with AWS Secrets Manager, or Sealed Secrets |
+| Dev and prod share one cluster | A problem in dev (full nodes, a bad add-on) can affect prod | A separate cluster, or even a separate AWS account, for prod |
 | MongoDB is one pod and the app uses the admin user | No high availability, too many permissions | A MongoDB replica set or a managed database, and an app user with access to one database only |
-| Spot nodes and one NAT gateway | Cheaper, but less reliable | On-demand nodes and one NAT gateway per zone for production |
+| Spot nodes and one NAT gateway | Cheaper, but less reliable | On-demand nodes for prod and one NAT gateway per zone |
+| No cluster autoscaler | Nodes do not grow when the HPA adds pods | Install Karpenter or the Cluster Autoscaler |
 | Jenkins is open to the whole internet (`admin_cidr = 0.0.0.0/0`) | Anyone can try to log in | Set `admin_cidr` to your IP (`/32`), or use a VPN |
-| Alerts are only shown in Grafana | Nobody is told at night | Add a Slack or e-mail receiver to Alertmanager |
-| No central logs | Logs of a deleted pod are lost | Add Grafana Loki and view logs in the same Grafana |
+| Backups stay in the same AWS account and region | One mistake or account problem can lose data and backups together | S3 replication to another region, and Object Lock |
 | The app has no metrics of its own | Only traffic seen by NGINX is measured | Add `prom-client` to the app and a ServiceMonitor for `/api/metrics` |

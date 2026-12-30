@@ -3,7 +3,12 @@
 #
 # kube-prometheus-stack already ships many general rules (nodes,
 # Kubernetes components, CrashLoopBackOff, ...). These rules are
-# specific to this application.
+# specific to this application. They cover both environments:
+# namespace "qbshop" (prod) and "qbshop-dev" (dev). Every alert carries
+# the namespace, so you can see which environment has the problem.
+#
+# Every rule has the label team: qbshop. Alertmanager sends exactly these
+# alerts to Slack (slack-alerts.yaml).
 #
 # See them firing in Grafana: Alerting -> Alert rules (data source
 # "Prometheus"), or in Grafana: Alerting -> Alert groups (Alertmanager).
@@ -20,59 +25,79 @@ spec:
     - name: qbshop.availability
       rules:
         - alert: QbshopAppDown
-          expr: sum(kube_deployment_status_replicas_available{namespace="qbshop", deployment="qbshop"}) < 1
+          expr: sum by (namespace) (kube_deployment_status_replicas_available{namespace=~"qbshop|qbshop-dev", deployment="qbshop"}) < 1
           for: 2m
           labels:
             severity: critical
+            team: qbshop
           annotations:
-            summary: "No QualiBytesShop app pod is available"
-            description: "The qbshop Deployment has had 0 available pods for 2 minutes. The website is down."
+            summary: "No QualiBytesShop app pod is available in {{ $labels.namespace }}"
+            description: "The qbshop Deployment in {{ $labels.namespace }} has had 0 available pods for 2 minutes. The website is down."
 
         - alert: MongoDBDown
-          expr: sum(kube_statefulset_status_replicas_ready{namespace="qbshop", statefulset="mongodb"}) < 1
+          expr: sum by (namespace) (kube_statefulset_status_replicas_ready{namespace=~"qbshop|qbshop-dev", statefulset="mongodb"}) < 1
           for: 2m
           labels:
             severity: critical
+            team: qbshop
           annotations:
-            summary: "MongoDB is not ready"
+            summary: "MongoDB is not ready in {{ $labels.namespace }}"
             description: "The mongodb StatefulSet has had 0 ready pods for 2 minutes. Logins and orders fail."
 
         - alert: QbshopPodRestarting
-          expr: increase(kube_pod_container_status_restarts_total{namespace="qbshop"}[15m]) > 3
+          expr: increase(kube_pod_container_status_restarts_total{namespace=~"qbshop|qbshop-dev"}[15m]) > 3
           for: 5m
           labels:
             severity: warning
+            team: qbshop
           annotations:
-            summary: "Pod {{ $labels.pod }} keeps restarting"
-            description: "Container {{ $labels.container }} restarted more than 3 times in 15 minutes. Check: kubectl logs -n qbshop {{ $labels.pod }} --previous"
+            summary: "Pod {{ $labels.pod }} in {{ $labels.namespace }} keeps restarting"
+            description: "Container {{ $labels.container }} restarted more than 3 times in 15 minutes. Check: kubectl logs -n {{ $labels.namespace }} {{ $labels.pod }} --previous"
 
     - name: qbshop.traffic
       rules:
         # Needs the NGINX Ingress metrics (monitoring/ingress-nginx-metrics.yaml)
         - alert: QbshopHighErrorRate
           expr: |
-            sum(rate(nginx_ingress_controller_requests{ingress="qbshop-ingress", status=~"5.."}[5m]))
+            sum by (exported_namespace) (rate(nginx_ingress_controller_requests{ingress="qbshop-ingress", status=~"5.."}[5m]))
               /
-            sum(rate(nginx_ingress_controller_requests{ingress="qbshop-ingress"}[5m]))
+            sum by (exported_namespace) (rate(nginx_ingress_controller_requests{ingress="qbshop-ingress"}[5m]))
               > 0.05
           for: 5m
           labels:
             severity: critical
+            team: qbshop
           annotations:
-            summary: "More than 5% of shop requests fail with 5xx"
+            summary: "More than 5% of shop requests fail with 5xx in {{ $labels.exported_namespace }}"
             description: "{{ $value | humanizePercentage }} of requests to the shop returned a 5xx error in the last 5 minutes."
 
         - alert: QbshopSlowResponses
           expr: |
             histogram_quantile(0.95,
-              sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{ingress="qbshop-ingress"}[5m]))
+              sum by (le, exported_namespace) (rate(nginx_ingress_controller_request_duration_seconds_bucket{ingress="qbshop-ingress"}[5m]))
             ) > 1
           for: 10m
           labels:
             severity: warning
+            team: qbshop
           annotations:
-            summary: "The shop is slow"
+            summary: "The shop is slow in {{ $labels.exported_namespace }}"
             description: "95% of requests take up to {{ $value | humanizeDuration }}. The target is less than 1 second."
+
+    - name: qbshop.backups
+      rules:
+        # The backup CronJob (kubernetes/base/13-mongodb-backup.yaml) runs
+        # every night. 26 hours without a successful run = last night's
+        # backup failed or did not run.
+        - alert: MongoDBBackupMissing
+          expr: (time() - kube_cronjob_status_last_successful_time{namespace=~"qbshop|qbshop-dev", cronjob="mongodb-backup"}) > 26 * 3600
+          for: 10m
+          labels:
+            severity: warning
+            team: qbshop
+          annotations:
+            summary: "No successful MongoDB backup in {{ $labels.namespace }} for more than 26 hours"
+            description: "Check the last backup Job: kubectl -n {{ $labels.namespace }} get jobs -l app=mongodb-backup, then its logs."
 
     - name: qbshop.nodes
       rules:
@@ -83,6 +108,7 @@ spec:
           for: 10m
           labels:
             severity: warning
+            team: qbshop
           annotations:
             summary: "Disk on node {{ $labels.instance }} is more than 85% full"
             description: "Root disk usage is {{ $value | humanizePercentage }}. Old container images may need cleaning, or the node disk is too small."

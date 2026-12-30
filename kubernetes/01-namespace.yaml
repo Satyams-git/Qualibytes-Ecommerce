@@ -1,7 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: qbshop
-  labels:
-    name: qbshop
-    environment: production

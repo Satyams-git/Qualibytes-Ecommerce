@@ -1,3 +1,7 @@
+# Cluster-wide resource (one per cluster, shared by dev and prod).
+# Apply once (README step 5):
+#   kubectl apply -f kubernetes/cluster/cluster-issuer.yaml
+#
 # Tells cert-manager to get free TLS certificates from Let's Encrypt.
 # Requires cert-manager to be installed in the cluster (see README).
 apiVersion: cert-manager.io/v1

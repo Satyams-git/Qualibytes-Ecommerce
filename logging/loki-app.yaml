@@ -1,0 +1,102 @@
+# =============================================================
+# Loki: stores the logs of every pod, so you can search them in Grafana
+# (Explore -> data source "Loki") instead of running kubectl logs on each
+# pod. Logs survive pod restarts, and you can search old ones.
+#
+# Monolithic mode: one Loki pod with a 10 GiB EBS volume. Logs are kept
+# for 7 days. Enough for this project; a bigger company would store the
+# logs in S3 and run several pods.
+#
+# Logs are shipped to Loki by Grafana Alloy (alloy-app.yaml).
+#
+#   kubectl apply -f logging/loki-app.yaml
+# =============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # The Loki chart is maintained by the Grafana community since 2026
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    targetRevision: 22.8.1
+    helm:
+      releaseName: loki
+      valuesObject:
+        deploymentMode: Monolithic
+
+        loki:
+          # One team, one "tenant": no X-Scope-OrgID header needed
+          auth_enabled: false
+          commonConfig:
+            # Only one copy of each log line (there is only one pod)
+            replication_factor: 1
+          storage:
+            type: filesystem
+            filesystem:
+              chunks_directory: /var/loki/chunks
+              rules_directory: /var/loki/rules
+          schemaConfig:
+            configs:
+              - from: "2026-01-01"
+                store: tsdb
+                object_store: filesystem
+                schema: v13
+                index:
+                  prefix: loki_index_
+                  period: 24h
+          # Delete logs older than 7 days
+          limits_config:
+            retention_period: 168h
+          compactor:
+            retention_enabled: true
+            delete_request_store: filesystem
+
+        singleBinary:
+          replicas: 1
+          persistence:
+            enabled: true
+            size: 10Gi
+            storageClass: gp2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+
+        # The other deployment modes are not used
+        backend:
+          replicas: 0
+        read:
+          replicas: 0
+        write:
+          replicas: 0
+
+        # Extras that a single-pod setup does not need. The caches alone
+        # would ask for several GiB of memory.
+        chunksCache:
+          enabled: false
+        resultsCache:
+          enabled: false
+        gateway:
+          enabled: false
+        lokiCanary:
+          enabled: false
+        test:
+          enabled: false
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

@@ -1,12 +1,12 @@
 # Non-secret settings for the app.
 # Passwords and keys do NOT belong here: a ConfigMap is stored in plain
 # text and is committed to Git. They live in the "qbshop-secrets" Secret,
-# which is created by scripts/create-k8s-secrets.sh and never committed.
+# which External Secrets Operator creates from AWS Secrets Manager
+# (05-external-secret.yaml). Nothing secret is committed to Git.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: qbshop-config
-  namespace: qbshop
 data:
   NODE_ENV: "production"
   # Server-side code calls the app's own API inside the same pod,

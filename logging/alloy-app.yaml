@@ -1,0 +1,97 @@
+# =============================================================
+# Grafana Alloy: collects the logs of every pod and sends them to Loki.
+#
+# It asks the Kubernetes API for the logs (like "kubectl logs -f" for all
+# pods at once), so it needs no access to the nodes' disks. Each log line
+# gets these labels, which you use to search in Grafana:
+#
+#   namespace   qbshop, qbshop-dev, monitoring, ...
+#   pod         qbshop-7d9c...-x2k4p
+#   container   qbs-app, mongodb, ...
+#   app         the pod's "app" label: qbshop, mongodb, mongodb-backup
+#
+# Example query in Grafana -> Explore -> Loki:
+#   {namespace="qbshop", app="qbshop"} |= "error"
+#
+#   kubectl apply -f logging/alloy-app.yaml
+# =============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: 1.17.0
+    helm:
+      releaseName: alloy
+      valuesObject:
+        controller:
+          # One pod is enough: it reads logs through the API, not from
+          # each node
+          type: deployment
+          replicas: 1
+        alloy:
+          # Do not send anonymous usage statistics to Grafana Labs
+          enableReporting: false
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          configMap:
+            content: |
+              // 1. Find every pod in the cluster
+              discovery.kubernetes "pods" {
+                role = "pod"
+              }
+
+              // 2. Turn Kubernetes metadata into log labels
+              discovery.relabel "pods" {
+                targets = discovery.kubernetes.pods.targets
+
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_name"]
+                  target_label  = "pod"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_container_name"]
+                  target_label  = "container"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app"]
+                  target_label  = "app"
+                }
+              }
+
+              // 3. Read the logs through the Kubernetes API
+              loki.source.kubernetes "pods" {
+                targets    = discovery.relabel.pods.output
+                forward_to = [loki.write.default.receiver]
+              }
+
+              // 4. Send them to Loki (logging/loki-app.yaml)
+              loki.write "default" {
+                endpoint {
+                  url = "http://loki.logging.svc.cluster.local:3100/loki/api/v1/push"
+                }
+              }
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -1,0 +1,48 @@
+# =============================================================
+# Runs loadtest/k6-script.js once, inside the cluster, against DEV.
+#
+#   kubectl -n qbshop-dev create configmap k6-script \
+#     --from-file=loadtest/k6-script.js --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl -n qbshop-dev delete job k6-load-test --ignore-not-found
+#   kubectl -n qbshop-dev apply -f loadtest/k6-job.yaml
+#   kubectl -n qbshop-dev logs -f job/k6-load-test
+#
+# Not part of any Argo CD app: you start it by hand when you want to test.
+# =============================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-load-test
+  labels:
+    app: k6-load-test
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: k6-load-test
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0
+          args: ["run", "/scripts/k6-script.js"]
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 200m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: script
+          configMap:
+            name: k6-script

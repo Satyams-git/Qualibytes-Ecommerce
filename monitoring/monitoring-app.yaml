@@ -5,12 +5,14 @@
 #   1. The kube-prometheus-stack Helm chart: Prometheus, Grafana,
 #      Alertmanager, node-exporter, kube-state-metrics and the
 #      Prometheus Operator. Settings are in "valuesObject" below.
-#   2. This repository's monitoring/k8s folder: our own alert rules
-#      and the NGINX Ingress Grafana dashboard.
+#   2. This repository's monitoring/k8s folder: our own alert rules,
+#      Slack alert routing and the NGINX Ingress Grafana dashboard.
 #
 # Before you apply this file:
 #   - cert-manager and ingress-nginx are installed (README step 5)
 #   - the Grafana admin Secret exists: ./scripts/create-grafana-secret.sh
+#   - External Secrets Operator is installed (README step 6) and the
+#     Slack secret exists: ./scripts/create-aws-secrets.sh monitoring
 #
 #   kubectl apply -f monitoring/monitoring-app.yaml
 # =============================================================
@@ -77,6 +79,11 @@ spec:
 
           alertmanager:
             alertmanagerSpec:
+              # By default the operator adds "namespace=monitoring" to every
+              # AlertmanagerConfig route, which would drop our alerts from
+              # qbshop and qbshop-dev. "None" keeps the routes as written.
+              alertmanagerConfigMatcherStrategy:
+                type: None
               resources:
                 requests:
                   cpu: 50m
@@ -85,6 +92,16 @@ spec:
                   memory: 256Mi
 
           grafana:
+            # Logs from Loki (logging/loki-app.yaml) next to the metrics:
+            # Grafana -> Explore -> data source "Loki"
+            additionalDataSources:
+              - name: Loki
+                type: loki
+                uid: loki
+                access: proxy
+                url: http://loki.logging.svc.cluster.local:3100
+                jsonData:
+                  maxLines: 1000
             # Admin user and password come from a Secret that is created by
             # scripts/create-grafana-secret.sh, never from Git
             admin:

@@ -7,6 +7,9 @@ namespace: monitoring
 
 resources:
   - alert-rules.yaml
+  # Needs External Secrets Operator (README step 6) and the AWS secret
+  # qbshop/monitoring (README step 10.5)
+  - slack-alerts.yaml
 
 # Grafana's dashboard sidecar loads every ConfigMap that has the label
 # grafana_dashboard: "1". The dashboard JSON is the official one from the

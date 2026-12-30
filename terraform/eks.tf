@@ -45,9 +45,15 @@ module "eks" {
       # Spot instances are much cheaper, but AWS can reclaim them at short notice
       capacity_type = "SPOT"
 
+      # 3 nodes: dev + prod + monitoring + logging need about 3.5 vCPU of
+      # requests, more than 2 x t3.large can give once the HPA adds pods.
+      # Note: the EKS module ignores desired_size after the first apply. On
+      # an existing cluster, change it with:
+      #   aws eks update-nodegroup-config --cluster-name <name> \
+      #     --nodegroup-name <nodegroup> --scaling-config minSize=2,maxSize=4,desiredSize=3
       min_size     = 2
-      max_size     = 3
-      desired_size = 2
+      max_size     = 4
+      desired_size = 3
 
       disk_size                  = 35
       use_custom_launch_template = false # needed for disk_size to apply

@@ -1,7 +1,7 @@
 # Opens the Argo CD UI on its own domain with HTTPS, through the same
 # NGINX Ingress Controller and AWS load balancer as the shop.
 # cert-manager gets the certificate from Let's Encrypt (ClusterIssuer
-# "letsencrypt-prod", created by kubernetes/00-cluster-issuer.yml).
+# "letsencrypt-prod", created by kubernetes/cluster/cluster-issuer.yaml).
 #
 #   kubectl apply -f argocd/argocd-ingress.yaml
 #

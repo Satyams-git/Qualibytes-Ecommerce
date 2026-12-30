@@ -1,11 +1,12 @@
 # Headless Service (clusterIP: None) for the MongoDB StatefulSet.
-# It gives the pod a stable DNS name: mongodb-service.qbshop.svc.cluster.local
+# It gives the pod a stable DNS name: mongodb-service.<namespace>.svc.cluster.local
+# (qbshop in prod, qbshop-dev in dev). Pods in the same namespace just use
+# "mongodb-service", so the same manifests work in both environments.
 # The database is only reachable from inside the cluster.
 apiVersion: v1
 kind: Service
 metadata:
   name: mongodb-service
-  namespace: qbshop
 spec:
   clusterIP: None
   ports:

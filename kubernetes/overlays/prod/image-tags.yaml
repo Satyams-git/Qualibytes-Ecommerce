@@ -1,0 +1,27 @@
+# Image tags running in prod.
+#
+# Never edit by hand: scripts/promote-to-prod.sh copies the tag that was tested
+# in dev and opens it as a pull request.
+#
+# CHANGE-ME: your Docker Hub username (same as in the Jenkinsfile).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qbshop
+spec:
+  template:
+    spec:
+      containers:
+        - name: qbs-app
+          image: satyamsri/qbshop-app:3
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migration
+spec:
+  template:
+    spec:
+      containers:
+        - name: qbs-migration
+          image: satyamsri/qbshop-migration:3

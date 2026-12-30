@@ -1,0 +1,86 @@
+# =============================================================
+# Pull request checks
+#
+# Runs on every pull request to main, before anything is merged:
+#   1. "Tests and Docker build" - unit tests and both Docker images
+#      (built only, not pushed: pushing is Jenkins' job after the merge)
+#   2. "Kubernetes manifests"   - builds the dev and prod overlays and
+#      validates every resource against the Kubernetes API schema
+#
+# Branch protection on main (README step 3.6) requires both checks to pass,
+# so a broken change or a typo in a manifest cannot reach main, and
+# therefore cannot reach dev or prod.
+# =============================================================
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the older run
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Tests and Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          # Same Node.js version as the Dockerfile
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+        env:
+          CI: true
+
+      - name: Build app image
+        run: docker build -t qbshop-app:pr-${{ github.event.pull_request.number }} .
+
+      - name: Build migration image
+        run: docker build -f scripts/Dockerfile.migration -t qbshop-migration:pr-${{ github.event.pull_request.number }} .
+
+  manifests:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    env:
+      KUSTOMIZE_VERSION: 5.8.3
+      KUBECONFORM_VERSION: 0.8.0
+      # Schemas for custom resources (ExternalSecret, PrometheusRule, ...)
+      CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kustomize and kubeconform
+        run: |
+          curl -sSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | tar xz
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz
+          sudo mv kustomize kubeconform /usr/local/bin/
+
+      - name: Validate dev and prod
+        run: |
+          for env in dev prod; do
+            echo "::group::overlays/$env"
+            kustomize build "kubernetes/overlays/$env" > "/tmp/$env.yaml"
+            kubeconform -strict -summary \
+              -schema-location default -schema-location "$CRD_SCHEMAS" "/tmp/$env.yaml"
+            echo "::endgroup::"
+          done
+
+      - name: Validate monitoring
+        run: |
+          kustomize build monitoring/k8s > /tmp/monitoring.yaml
+          kubeconform -strict -summary \
+            -schema-location default -schema-location "$CRD_SCHEMAS" /tmp/monitoring.yaml

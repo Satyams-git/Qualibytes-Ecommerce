@@ -2,9 +2,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: qbshop
-  namespace: qbshop
 spec:
-  replicas: 2
+  # No "replicas" here: the HPA (11-hpa.yaml) owns the number of pods.
+  # If both set it, Argo CD would keep resetting the HPA's choice.
   selector:
     matchLabels:
       app: qbshop
@@ -19,9 +19,9 @@ spec:
         runAsUser: 1000
       containers:
         - name: qbs-app
-          # CHANGE-ME: your Docker Hub username.
-          # Jenkins replaces the tag after every successful build.
-          image: satyamsri/qbshop-app:3
+          # CHANGE-ME: your Docker Hub username (also in overlays/*/image-tags.yaml).
+          # The tag is set per environment in overlays/<env>/image-tags.yaml
+          image: satyamsri/qbshop-app
           imagePullPolicy: Always
           ports:
             - containerPort: 3000

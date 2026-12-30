@@ -1,0 +1,32 @@
+# =============================================================
+# PROD environment - namespace qbshop
+#
+# image-tags.yaml here changes only through a pull request created by
+# scripts/promote-to-prod.sh, so every production release is reviewed and
+# recorded in Git. Argo CD (application "qbshop-prod") deploys it after the
+# pull request is merged.
+# =============================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: qbshop
+
+resources:
+  - ../../base
+
+labels:
+  - pairs:
+      environment: prod
+
+patches:
+  # Image tags promoted from dev
+  - path: image-tags.yaml
+
+  # Prod reads its own passwords from AWS Secrets Manager
+  - target:
+      kind: ExternalSecret
+      name: qbshop-secrets
+    patch: |-
+      - op: replace
+        path: /spec/dataFrom/0/extract/key
+        value: qbshop/prod

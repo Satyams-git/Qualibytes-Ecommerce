@@ -2,7 +2,6 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: qbshop-ingress
-  namespace: qbshop
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "50m"
     # cert-manager creates the TLS certificate in the "qbshop-tls" Secret
@@ -14,11 +13,11 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        # CHANGE-ME: your domain
+        # CHANGE-ME: your prod domain. The dev overlay replaces it.
         - qbshop.recruitingknights.com
       secretName: qbshop-tls
   rules:
-    # CHANGE-ME: your domain
+    # CHANGE-ME: your prod domain. The dev overlay replaces it.
     - host: qbshop.recruitingknights.com
       http:
         paths:

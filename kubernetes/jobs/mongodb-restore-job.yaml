@@ -1,0 +1,85 @@
+# =============================================================
+# Restores one MongoDB backup from S3. NOT part of the Argo CD apps:
+# scripts/restore-mongodb.sh fills in BACKUP_KEY and creates the Job.
+#
+#   1. "download" (init container, AWS CLI) - copies the backup file from S3
+#   2. "restore"  (mongo image)             - mongorestore --drop: replaces
+#      the easyshop collections with the ones from the backup
+#
+# Uses the same ServiceAccount (IRSA) and ConfigMap as the backup CronJob.
+# =============================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: mongodb-restore-
+  labels:
+    app: mongodb-restore
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: mongodb-restore
+    spec:
+      serviceAccountName: mongodb-backup
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      volumes:
+        - name: backup
+          emptyDir: {}
+      initContainers:
+        - name: download
+          image: amazon/aws-cli:2.44.10
+          command:
+            - sh
+            - -c
+            - aws s3 cp "s3://${BACKUP_BUCKET}/${BACKUP_KEY}" /backup/dump.archive.gz
+          envFrom:
+            - configMapRef:
+                name: backup-config
+          env:
+            - name: BACKUP_KEY
+              value: BACKUP_KEY_PLACEHOLDER
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: backup
+              mountPath: /backup
+          securityContext:
+            allowPrivilegeEscalation: false
+      containers:
+        - name: restore
+          image: mongo:7.0
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              mongorestore --host mongodb-service --port 27017 \
+                --username "$MONGO_USER" --password "$MONGO_PASSWORD" \
+                --authenticationDatabase admin \
+                --archive=/backup/dump.archive.gz --gzip \
+                --nsInclude 'easyshop.*' --drop
+              echo "Restore finished"
+          env:
+            - name: MONGO_USER
+              valueFrom:
+                secretKeyRef:
+                  name: qbshop-secrets
+                  key: MONGO_ROOT_USERNAME
+            - name: MONGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: qbshop-secrets
+                  key: MONGO_ROOT_PASSWORD
+          volumeMounts:
+            - name: backup
+              mountPath: /backup
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false

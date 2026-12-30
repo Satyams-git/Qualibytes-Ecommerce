@@ -1,0 +1,74 @@
+# =============================================================
+# Sends QualiBytesShop alerts to a Slack channel.
+#
+#   ExternalSecret      copies the webhook URL from AWS Secrets Manager
+#                       (qbshop/monitoring) into the Secret "alertmanager-slack"
+#   AlertmanagerConfig  routes every alert with the label team=qbshop
+#                       (alert-rules.yaml) to Slack, and tells Slack when
+#                       the problem is resolved
+#
+# The webhook URL is a password: anyone who has it can post in your
+# channel. That is why it lives in Secrets Manager and not in this file.
+#
+# Before the first sync:
+#   ./scripts/create-aws-secrets.sh monitoring
+# =============================================================
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-slack
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: alertmanager-slack
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: SLACK_WEBHOOK_URL
+      remoteRef:
+        key: qbshop/monitoring
+        property: SLACK_WEBHOOK_URL
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: qbshop-slack
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  route:
+    receiver: slack
+    matchers:
+      - name: team
+        value: qbshop
+        matchType: "="
+    # One Slack message per alert name and environment
+    groupBy: ["alertname", "namespace", "exported_namespace"]
+    # Wait 30s to collect related alerts into one message
+    groupWait: 30s
+    groupInterval: 5m
+    # Remind every 4 hours while the problem continues
+    repeatInterval: 4h
+  receivers:
+    - name: slack
+      slackConfigs:
+        - apiURL:
+            name: alertmanager-slack
+            key: SLACK_WEBHOOK_URL
+          # CHANGE-ME: the channel your webhook posts to
+          channel: "#qbshop-alerts"
+          sendResolved: true
+          title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+          text: |-
+            {{ range .Alerts }}*{{ .Annotations.summary }}*
+            {{ .Annotations.description }}
+            Severity: {{ .Labels.severity }}
+            {{ end }}

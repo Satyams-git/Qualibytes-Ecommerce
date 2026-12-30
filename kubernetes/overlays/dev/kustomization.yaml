@@ -1,0 +1,58 @@
+# =============================================================
+# DEV environment - namespace qbshop-dev
+#
+# Every successful Jenkins build on main updates image-tags.yaml here,
+# and Argo CD (application "qbshop-dev") deploys it within minutes.
+# Test your change on the dev domain, then promote the same image tag to
+# prod with scripts/promote-to-prod.sh.
+# =============================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: qbshop-dev
+
+resources:
+  - ../../base
+
+labels:
+  - pairs:
+      environment: dev
+
+patches:
+  # Image tags written by Jenkins
+  - path: image-tags.yaml
+
+  # Own domain and certificate for dev
+  - target:
+      kind: Ingress
+      name: qbshop-ingress
+    patch: |-
+      # CHANGE-ME: your dev domain (add a CNAME for it, README step 8)
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: qbshop-dev.recruitingknights.com
+      - op: replace
+        path: /spec/rules/0/host
+        value: qbshop-dev.recruitingknights.com
+
+  # Dev needs fewer pods: 1 normally, up to 3 under load (enough to see
+  # the HPA work during the load test)
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: qbshop-hpa
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+
+  # Dev reads its own passwords from AWS Secrets Manager
+  - target:
+      kind: ExternalSecret
+      name: qbshop-secrets
+    patch: |-
+      - op: replace
+        path: /spec/dataFrom/0/extract/key
+        value: qbshop/dev

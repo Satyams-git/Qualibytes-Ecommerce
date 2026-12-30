@@ -37,3 +37,18 @@ output "ssh_to_jenkins" {
   description = "SSH command for the Jenkins server"
   value       = "ssh -i qualibytes-key ubuntu@${aws_instance.jenkins.public_ip}"
 }
+
+output "external_secrets_role_arn" {
+  description = "IAM role for External Secrets Operator (README step 6)"
+  value       = module.external_secrets_irsa.iam_role_arn
+}
+
+output "mongodb_backup_bucket" {
+  description = "S3 bucket for MongoDB backups (kubernetes/base/13-mongodb-backup.yaml)"
+  value       = aws_s3_bucket.mongodb_backups.bucket
+}
+
+output "mongodb_backup_role_arn" {
+  description = "IAM role for the MongoDB backup ServiceAccount (kubernetes/base/13-mongodb-backup.yaml)"
+  value       = module.mongodb_backup_irsa.iam_role_arn
+}

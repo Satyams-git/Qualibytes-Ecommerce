@@ -7,10 +7,11 @@ This folder creates everything QualiBytesShop needs on AWS:
 | `vpc.tf` | VPC with public, private and intra subnets in 2 availability zones, and one NAT gateway |
 | `eks.tf` | EKS cluster, a Spot managed node group in the **private** subnets, the core add-ons and the EBS CSI driver (with its own IAM role) |
 | `ec2.tf` | Jenkins server (Ubuntu 24.04) in a public subnet, with a security group that only allows **your** IP and GitHub webhooks |
+| `platform.tf` | AWS resources used from inside the cluster: an IAM role (IRSA) for External Secrets Operator, the S3 bucket for MongoDB backups and an IAM role (IRSA) for the backup job |
 | `install_tools.sh` | First-boot script for the Jenkins server: Java 21, Jenkins, Docker, Trivy, AWS CLI, Helm, kubectl |
 | `backend.tf` | Stores the state in S3 instead of on your laptop |
 | `variables.tf` | All inputs, all with defaults |
-| `outputs.tf` | Jenkins URL, SSH command, kubectl command |
+| `outputs.tf` | Jenkins URL, SSH command, kubectl command, backup bucket and IAM role ARNs |
 
 ## Usage
 

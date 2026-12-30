@@ -1,0 +1,136 @@
+# =============================================================
+# Daily MongoDB backup to Amazon S3
+#
+# Every night at 02:00 (India time):
+#   1. "dump"   (init container, mongo image)  - mongodump of the easyshop
+#               database into a shared emptyDir volume, gzip-compressed
+#   2. "upload" (main container, AWS CLI image) - copies the file to
+#               s3://<bucket>/<namespace>/qbshop-<date>-<time>.archive.gz
+#
+# AWS access: the "mongodb-backup" ServiceAccount is linked to an IAM role
+# (IRSA, created by terraform/platform.tf) that may only write to and read
+# from the backup bucket. No AWS keys are stored in the cluster.
+#
+# The bucket keeps backups for 14 days (S3 lifecycle rule in Terraform).
+#
+# Run a backup now instead of waiting for the night:
+#   kubectl -n qbshop create job --from=cronjob/mongodb-backup backup-now
+# Restore: scripts/restore-mongodb.sh (README step 11)
+# =============================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mongodb-backup
+  annotations:
+    # CHANGE-ME: terraform output -raw mongodb_backup_role_arn
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/qualibytes-eks-cluster-1-mongodb-backup
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-config
+data:
+  # CHANGE-ME: terraform output -raw mongodb_backup_bucket
+  BACKUP_BUCKET: "qbshop-backups-123456789012"
+  AWS_REGION: "ap-south-1"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mongodb-backup
+spec:
+  schedule: "0 2 * * *"
+  timeZone: "Asia/Kolkata"
+  # Never run two backups at the same time
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: mongodb-backup
+        spec:
+          serviceAccountName: mongodb-backup
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+          volumes:
+            - name: backup
+              emptyDir: {}
+          initContainers:
+            - name: dump
+              # Same version as the database (07-mongodb-statefulset.yaml)
+              image: mongo:7.0
+              command:
+                - sh
+                - -c
+                - |
+                  set -e
+                  mongodump --host mongodb-service --port 27017 \
+                    --username "$MONGO_USER" --password "$MONGO_PASSWORD" \
+                    --authenticationDatabase admin \
+                    --db easyshop --archive=/backup/dump.archive.gz --gzip
+                  ls -lh /backup
+              env:
+                - name: MONGO_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: qbshop-secrets
+                      key: MONGO_ROOT_USERNAME
+                - name: MONGO_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: qbshop-secrets
+                      key: MONGO_ROOT_PASSWORD
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+              securityContext:
+                allowPrivilegeEscalation: false
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.44.10
+              command:
+                - sh
+                - -c
+                - |
+                  set -e
+                  KEY="${NAMESPACE}/qbshop-$(date -u +%Y-%m-%d-%H%M).archive.gz"
+                  aws s3 cp /backup/dump.archive.gz "s3://${BACKUP_BUCKET}/${KEY}"
+                  echo "Backup uploaded: s3://${BACKUP_BUCKET}/${KEY}"
+              envFrom:
+                - configMapRef:
+                    name: backup-config
+              env:
+                # The S3 folder is the namespace: qbshop/ or qbshop-dev/
+                - name: NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                # The AWS CLI writes a cache under $HOME
+                - name: HOME
+                  value: /tmp
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+              securityContext:
+                allowPrivilegeEscalation: false
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi

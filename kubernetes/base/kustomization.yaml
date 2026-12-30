@@ -1,0 +1,27 @@
+# =============================================================
+# Base: everything QualiBytesShop needs, the same for every environment.
+#
+# Do not apply this folder directly. Each environment has an overlay that
+# adds what is different for it (namespace, domain, image tags, number of
+# pods, which AWS secret to read):
+#
+#   overlays/dev   -> namespace qbshop-dev, Jenkins deploys here automatically
+#   overlays/prod  -> namespace qbshop,     changed only by a pull request
+#
+# Preview what Argo CD will apply:
+#   kubectl kustomize kubernetes/overlays/dev
+# =============================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - 04-configmap.yaml
+  - 05-external-secret.yaml
+  - 06-mongodb-service.yaml
+  - 07-mongodb-statefulset.yaml
+  - 08-qbshop-deployment.yaml
+  - 09-qbshop-service.yaml
+  - 10-ingress.yaml
+  - 11-hpa.yaml
+  - 12-migration-job.yaml
+  - 13-mongodb-backup.yaml

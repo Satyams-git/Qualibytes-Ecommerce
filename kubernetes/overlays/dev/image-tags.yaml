@@ -1,0 +1,26 @@
+# Image tags running in dev.
+#
+# Jenkins updates this file automatically after every successful build on main.
+#
+# CHANGE-ME: your Docker Hub username (same as in the Jenkinsfile).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qbshop
+spec:
+  template:
+    spec:
+      containers:
+        - name: qbs-app
+          image: satyamsri/qbshop-app:3
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migration
+spec:
+  template:
+    spec:
+      containers:
+        - name: qbs-migration
+          image: satyamsri/qbshop-migration:3

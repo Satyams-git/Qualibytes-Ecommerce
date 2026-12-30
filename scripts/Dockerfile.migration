@@ -4,7 +4,7 @@
 # Runs scripts/migrate-data.ts once: it loads the products from
 # .db/db.json into MongoDB and then exits.
 #   - Docker Compose runs it before the app starts.
-#   - Kubernetes runs it as a Job (kubernetes/12-migration-job.yaml).
+#   - Kubernetes runs it as a Job (kubernetes/base/12-migration-job.yaml).
 #
 # MONGODB_URI must be provided at runtime.
 # =============================================================

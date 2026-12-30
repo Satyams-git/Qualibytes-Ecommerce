@@ -1,29 +1,70 @@
-# Argo CD Application for QualiBytesShop.
+# =============================================================
+# Argo CD Applications for QualiBytesShop: one per environment.
 #
-# Argo CD watches the kubernetes/ folder of this repository and keeps the
-# cluster in sync with it. Jenkins never talks to the cluster: it only
-# updates the image tags in Git, and Argo CD deploys the change (GitOps).
+#   qbshop-dev   kubernetes/overlays/dev   -> namespace qbshop-dev
+#   qbshop-prod  kubernetes/overlays/prod  -> namespace qbshop
+#
+# Argo CD watches the folders in Git and keeps each namespace equal to
+# them. Jenkins never talks to the cluster: it only updates the dev image
+# tag in Git. Prod changes only when a promotion pull request is merged.
 #
 #   kubectl apply -f argocd/application.yaml
+# =============================================================
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: qbshop
+  name: qbshop-dev
   namespace: argocd
+  annotations:
+    # Compare using the API server's view of the objects, so fields that
+    # controllers fill in (for example on ExternalSecret) are not shown
+    # as differences
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
 spec:
   project: default
   source:
     # CHANGE-ME: your fork of this repository
     repoURL: https://github.com/Satyams-git/Qualibytes-Ecommerce.git
-    # The branch your Jenkins pipeline pushes the new image tags to
     targetRevision: main
-    path: kubernetes
+    path: kubernetes/overlays/dev
   destination:
     server: https://kubernetes.default.svc
-    namespace: qbshop
+    namespace: qbshop-dev
   syncPolicy:
     automated:
       # Delete resources that were removed from Git
       prune: true
       # Undo manual changes made with kubectl
       selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        environment: dev
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: qbshop-prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: default
+  source:
+    # CHANGE-ME: your fork of this repository
+    repoURL: https://github.com/Satyams-git/Qualibytes-Ecommerce.git
+    targetRevision: main
+    path: kubernetes/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: qbshop
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        environment: prod
